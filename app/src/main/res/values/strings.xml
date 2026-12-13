@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OxyDesk</string>
+    <string name="tile_oxydesk">OxyDesk</string>
+    <string name="accessibility_service_label">OxyDesk — Gestos, Janelas e Atalhos</string>
+    <string name="accessibility_service_description">Detecta o aplicativo ou jogo em primeiro plano, executa ações de navegação na barra de tarefas e captura atalhos de teclado no Modo Desktop.</string>
+</resources>

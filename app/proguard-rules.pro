@@ -1,0 +1,3 @@
+-keep class dev.dfd.oxydesk.core.shizuku.OxyUserService { *; }
+-keep class dev.dfd.oxydesk.IOxyUserService { *; }
+-keep class dev.dfd.oxydesk.IOxyUserService$** { *; }
