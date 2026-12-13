@@ -1,7 +1,5 @@
 package dev.dfd.oxydesk.desktop
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +35,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -47,7 +44,9 @@ import androidx.compose.ui.unit.sp
 import dev.dfd.oxydesk.core.state.OxyDeskState
 import dev.dfd.oxydesk.core.windowing.InstalledApp
 import dev.dfd.oxydesk.core.windowing.WindowPreset
-import dev.dfd.oxydesk.ui.theme.OxyColors
+import dev.dfd.oxydesk.ui.theme.LocalOxyTokens
+import dev.dfd.oxydesk.ui.theme.liquidGlassSurface
+import dev.dfd.oxydesk.ui.theme.mouseHoverGlass
 
 private enum class AppFilterTab(val label: String) {
     TODOS("Todos"),
@@ -61,6 +60,7 @@ fun StartMenuUi(
     onTogglePin: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     val apps by OxyDeskState.installedApps.collectAsState()
     val pinned by OxyDeskState.pinnedPackages.collectAsState()
     val preferredPreset by OxyDeskState.preferredPreset.collectAsState()
@@ -85,10 +85,8 @@ fun StartMenuUi(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(20.dp))
-            .background(OxyColors.GlassDark)
-            .border(1.dp, OxyColors.GlassBorder, RoundedCornerShape(20.dp))
-            .padding(16.dp),
+            .liquidGlassSurface(RoundedCornerShape(26.dp), elevated = true)
+            .padding(18.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -98,18 +96,18 @@ fun StartMenuUi(
             Column {
                 Text(
                     text = "OxyDesk Iniciar",
-                    color = OxyColors.TextPrimary,
+                    color = tokens.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Toque em um app para abrir em ${preferredPreset.labelPtBr}",
-                    color = OxyColors.TextSecondary,
+                    text = "Abrir em ${preferredPreset.labelPtBr}",
+                    color = tokens.accentCyan,
                     fontSize = 12.sp,
                 )
             }
             IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, "Fechar menu", tint = OxyColors.TextSecondary)
+                Icon(Icons.Rounded.Close, "Fechar menu", tint = tokens.textSecondary)
             }
         }
 
@@ -118,24 +116,23 @@ fun StartMenuUi(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Buscar aplicativo ou jogo...", color = OxyColors.TextSecondary, fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = OxyColors.AccentCyan) },
+            placeholder = { Text("Buscar aplicativo ou jogo...", color = tokens.textSecondary, fontSize = 13.sp) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = tokens.accentCyan) },
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = OxyColors.AccentCyan,
-                unfocusedBorderColor = OxyColors.GlassBorder,
-                focusedTextColor = OxyColors.TextPrimary,
-                unfocusedTextColor = OxyColors.TextPrimary,
-                focusedContainerColor = Color(0x331E293B),
-                unfocusedContainerColor = Color(0x331E293B),
+                focusedBorderColor = tokens.accentCyan,
+                unfocusedBorderColor = tokens.specularMid,
+                focusedTextColor = tokens.textPrimary,
+                unfocusedTextColor = tokens.textPrimary,
+                focusedContainerColor = Color(0x280B1220),
+                unfocusedContainerColor = Color(0x220B1220),
             ),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth(),
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Filtros + Modo de abertura
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -148,9 +145,9 @@ fun StartMenuUi(
                         onClick = { activeTab = tab },
                         label = { Text(tab.label, fontSize = 11.sp) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = OxyColors.AccentCyan,
+                            selectedContainerColor = tokens.accentCyan,
                             selectedLabelColor = Color(0xFF04131D),
-                            labelColor = OxyColors.TextSecondary,
+                            labelColor = tokens.textSecondary,
                         ),
                     )
                 }
@@ -161,14 +158,16 @@ fun StartMenuUi(
                     val selected = preferredPreset == preset
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) OxyColors.AccentRed else OxyColors.SurfaceElevated)
+                            .liquidGlassSurface(
+                                shape = RoundedCornerShape(10.dp),
+                                activeAccent = if (selected) tokens.accentRed else null,
+                            )
                             .clickable { OxyDeskState.setPreferredPreset(preset) }
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                     ) {
                         Text(
                             text = preset.shortLabel,
-                            color = if (selected) Color.White else OxyColors.TextSecondary,
+                            color = if (selected) Color.White else tokens.textSecondary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -190,9 +189,8 @@ fun StartMenuUi(
                 val isPinned = app.packageName in pinned
                 Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x1EFFFFFF))
-                        .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
+                        .mouseHoverGlass(RoundedCornerShape(16.dp))
+                        .liquidGlassSurface(RoundedCornerShape(16.dp))
                         .clickable { onLaunchApp(app, preferredPreset) }
                         .padding(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -204,14 +202,14 @@ fun StartMenuUi(
                     ) {
                         Text(
                             text = if (app.isGame) "JOGO" else "",
-                            color = OxyColors.AccentAmber,
+                            color = tokens.accentAmber,
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Icon(
                             imageVector = Icons.Rounded.PushPin,
                             contentDescription = "Fixar na barra",
-                            tint = if (isPinned) OxyColors.AccentCyan else OxyColors.TextSecondary.copy(alpha = 0.45f),
+                            tint = if (isPinned) tokens.accentCyan else tokens.textSecondary.copy(alpha = 0.45f),
                             modifier = Modifier
                                 .size(15.dp)
                                 .clickable { onTogglePin(app.packageName) },
@@ -222,7 +220,7 @@ fun StartMenuUi(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = app.label,
-                        color = OxyColors.TextPrimary,
+                        color = tokens.textPrimary,
                         fontSize = 11.sp,
                         maxLines = 2,
                         textAlign = TextAlign.Center,

@@ -1,20 +1,26 @@
 package dev.dfd.oxydesk.core.shizuku
 
+import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.content.ComponentName
+import android.content.res.Configuration
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.IBinder
 import android.os.SystemClock
 import androidx.annotation.Keep
 import dev.dfd.oxydesk.IOxyUserService
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.TimeUnit
-import kotlin.math.abs
+import java.lang.reflect.Method
 import kotlin.math.max
-import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 
 /**
  * Serviço privilegiado executado via Shizuku em UID 2000 (shell).
- * Usa exclusivamente os caminhos sysfs/proc e comandos CLI validados em DEVICE_AUDIT_OP_PAD2.md.
+ * Usa Binder direto (IActivityTaskManager / IActivityManager) para controle de janelas
+ * e PersistentShell único (sem fork/exec por ação) apenas para comandos CLI.
  */
 @Keep
 class OxyUserService() : IOxyUserService.Stub() {
@@ -25,19 +31,32 @@ class OxyUserService() : IOxyUserService.Stub() {
     private var lastFpsTimestampMs: Long = 0L
 
     private var cachedGpuModel: String? = null
+    private var cachedPolicyDirs: List<File>? = null
     private var cpuThermalFiles: List<File>? = null
     private var gpuThermalFiles: List<File>? = null
 
+    private var binderResolved = false
+    private var activityTaskManager: Any? = null
+    private var activityManager: Any? = null
+    private var atmGetTasksMethod: Method? = null
+    private var atmResizeTaskMethod: Method? = null
+    private var atmSetFocusedTaskMethod: Method? = null
+    private var atmRemoveTaskMethod: Method? = null
+    private var amMoveTaskToFrontMethod: Method? = null
+    private var winConfigGetModeMethod: Method? = null
+    private var winConfigGetBoundsMethod: Method? = null
+
     override fun destroy() {
         if (timestatsEnabled) {
-            runShell("dumpsys SurfaceFlinger --timestats -disable")
+            PersistentShell.exec("dumpsys SurfaceFlinger --timestats -disable")
         }
+        PersistentShell.close()
         exitProcess(0)
     }
 
     override fun execCommand(command: String?): String {
         if (command.isNullOrBlank()) return ""
-        return runShell(command)
+        return PersistentShell.exec(command)
     }
 
     override fun launchFreeform(
@@ -55,19 +74,18 @@ class OxyUserService() : IOxyUserService.Stub() {
         } else {
             "am start --display 0 --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER ${shellQuote(pkg)}"
         }
-        val output = runShell(cmd)
+        val output = PersistentShell.exec(cmd)
         if (output.contains("Error:") && !output.contains("Warning: Activity not started")) {
             return false
         }
 
         if (right > left && bottom > top) {
+            val rect = Rect(left, top, right, bottom)
             for (attempt in 0 until 4) {
-                Thread.sleep(170)
-                val task = parseRunningTasks().firstOrNull { it.packageName == pkg }
+                Thread.sleep(if (attempt == 0) 90L else 120L)
+                val task = queryRunningTasksFast().firstOrNull { it.packageName == pkg }
                 if (task != null) {
-                    runShell("am task resizeable ${task.taskId} 2")
-                    val resizeOut = runShell("am task resize ${task.taskId} $left $top $right $bottom")
-                    if (!resizeOut.contains("Error", ignoreCase = true)) {
+                    if (resizeTaskInternal(task.taskId, rect)) {
                         return true
                     }
                 }
@@ -78,12 +96,40 @@ class OxyUserService() : IOxyUserService.Stub() {
 
     override fun resizeTask(taskId: Int, left: Int, top: Int, right: Int, bottom: Int): Boolean {
         if (taskId <= 0 || right <= left || bottom <= top) return false
-        runShell("am task resizeable $taskId 2")
-        val out = runShell("am task resize $taskId $left $top $right $bottom")
-        return !out.contains("Error", ignoreCase = true)
+        return resizeTaskInternal(taskId, Rect(left, top, right, bottom))
     }
 
     override fun focusTask(taskId: Int, componentName: String?): Boolean {
+        ensureBinderApis()
+        if (taskId > 0) {
+            val focused = runCatching {
+                val atm = activityTaskManager
+                val m = atmSetFocusedTaskMethod
+                if (atm != null && m != null) {
+                    m.invoke(atm, taskId)
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+            if (focused) return true
+
+            val moved = runCatching {
+                val am = activityManager
+                val m = amMoveTaskToFrontMethod
+                if (am != null && m != null) {
+                    when (m.parameterTypes.size) {
+                        2 -> m.invoke(am, taskId, 0)
+                        3 -> m.invoke(am, taskId, 0, null as Bundle?)
+                    }
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+            if (moved) return true
+        }
+
         if (!componentName.isNullOrBlank()) {
             val target = componentName.trim()
             val cmd = if (target.contains('/')) {
@@ -91,20 +137,32 @@ class OxyUserService() : IOxyUserService.Stub() {
             } else {
                 "am start --display 0 --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER ${shellQuote(target)}"
             }
-            val out = runShell(cmd)
+            val out = PersistentShell.exec(cmd)
             return !out.contains("Error:")
         }
         return false
     }
 
-    override fun closePackage(packageName: String?): Boolean {
-        if (packageName.isNullOrBlank()) return false
-        runShell("am force-stop ${shellQuote(packageName.trim())}")
-        return true
+    override fun removeTask(taskId: Int): Boolean {
+        if (taskId <= 0) return false
+        ensureBinderApis()
+        val removed = runCatching {
+            val atm = activityTaskManager
+            val m = atmRemoveTaskMethod
+            if (atm != null && m != null) {
+                (m.invoke(atm, taskId) as? Boolean) ?: true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+        if (removed) return true
+
+        val out = PersistentShell.exec("am task remove $taskId")
+        return !out.contains("Error", ignoreCase = true)
     }
 
     override fun getRunningTasksJson(): String {
-        val tasks = parseRunningTasks()
+        val tasks = queryRunningTasksFast()
         val arr = JSONArray()
         for (t in tasks) {
             val obj = JSONObject()
@@ -126,26 +184,26 @@ class OxyUserService() : IOxyUserService.Stub() {
         if (enabled == timestatsEnabled) return
         timestatsEnabled = enabled
         if (enabled) {
-            runShell("dumpsys SurfaceFlinger --timestats -enable")
-            runShell("dumpsys SurfaceFlinger --timestats -clear")
+            PersistentShell.exec("dumpsys SurfaceFlinger --timestats -enable && dumpsys SurfaceFlinger --timestats -clear")
             lastFpsTimestampMs = SystemClock.elapsedRealtime()
         } else {
-            runShell("dumpsys SurfaceFlinger --timestats -disable")
+            PersistentShell.exec("dumpsys SurfaceFlinger --timestats -disable")
             lastFpsTimestampMs = 0L
         }
     }
 
-    override fun readHardwareTelemetryJson(foregroundPackage: String?): String {
+    override fun readFastHardwareTelemetryJson(): String {
         val root = JSONObject()
 
-        // 1. CPU uso (/proc/stat) e clocks por cluster (/sys/devices/system/cpu/cpufreq/policy*)
+        // 1. CPU uso (/proc/stat) e clocks (/sys/devices/system/cpu/cpufreq/policy*)
         root.put("cpuPercent", readCpuUsagePercent())
         val clusterJson = JSONArray()
         var maxCurCpuMhz = 0
-        val policyDirs = File("/sys/devices/system/cpu/cpufreq")
+        val policyDirs = cachedPolicyDirs ?: File("/sys/devices/system/cpu/cpufreq")
             .listFiles { file -> file.isDirectory && file.name.startsWith("policy") }
             ?.sortedBy { it.name.removePrefix("policy").toIntOrNull() ?: 99 }
             .orEmpty()
+            .also { cachedPolicyDirs = it }
 
         for (dir in policyDirs) {
             val curMhz = (readLongFile(File(dir, "scaling_cur_freq")) ?: 0L) / 1000L
@@ -162,7 +220,7 @@ class OxyUserService() : IOxyUserService.Stub() {
         root.put("cpuPeakMhz", maxCurCpuMhz)
         root.put("cpuClusters", clusterJson)
 
-        // 2. GPU Adreno (/sys/class/kgsl/kgsl-3d0/gpubusy e gpu_model; clock bloqueado por SELinux)
+        // 2. GPU Adreno (/sys/class/kgsl/kgsl-3d0/gpubusy e gpu_model)
         if (cachedGpuModel == null) {
             cachedGpuModel = readTextFile(File("/sys/class/kgsl/kgsl-3d0/gpu_model"))?.trim().orEmpty()
         }
@@ -177,34 +235,99 @@ class OxyUserService() : IOxyUserService.Stub() {
 
         // 4. Temperaturas (/sys/class/thermal/thermal_zone*)
         ensureThermalZonesCached()
-        val cpuTemp = readMaxThermalCelsius(cpuThermalFiles.orEmpty())
-        val gpuTemp = readMaxThermalCelsius(gpuThermalFiles.orEmpty())
-        root.put("cpuTempC", cpuTemp ?: -1.0)
-        root.put("gpuTempC", gpuTemp ?: -1.0)
-
-        // 5. Bateria e Consumo (dumpsys battery)
-        val bat = readBatteryDumpsys()
-        root.put("batteryLevel", bat.level)
-        root.put("batteryTempC", bat.tempC)
-        root.put("batteryVoltageMv", bat.voltageMv)
-        root.put("batteryCurrentMa", bat.currentMa)
-        root.put("isCharging", bat.isCharging)
-        root.put("powerWatts", bat.powerWatts)
-
-        // 6. FPS em tempo real (dumpsys SurfaceFlinger --timestats)
-        val fpsInfo = if (timestatsEnabled) readTimestatsFps(foregroundPackage) else FpsSample(-1.0, -1, -1)
-        root.put("fps", fpsInfo.fps)
-        root.put("displayRefreshHz", fpsInfo.displayRefreshHz)
-        root.put("renderRateHz", fpsInfo.renderRateHz)
+        root.put("cpuTempC", readMaxThermalCelsius(cpuThermalFiles.orEmpty()) ?: -1.0)
+        root.put("gpuTempC", readMaxThermalCelsius(gpuThermalFiles.orEmpty()) ?: -1.0)
 
         return root.toString()
     }
 
+    override fun readFpsTimestatsJson(foregroundPackage: String?): String {
+        if (!timestatsEnabled) return "{}"
+        val nowMs = SystemClock.elapsedRealtime()
+        val elapsedMs = if (lastFpsTimestampMs > 0L) nowMs - lastFpsTimestampMs else 0L
+        val dump = PersistentShell.exec("dumpsys SurfaceFlinger --timestats -dump && dumpsys SurfaceFlinger --timestats -clear")
+        lastFpsTimestampMs = nowMs
+
+        if (dump.isBlank()) return "{}"
+
+        var globalFrames = -1L
+        var displayHz = -1
+        var globalRenderHz = -1
+        var currentLayer: String? = null
+        var layerFrames = -1L
+        var layerRenderHz = -1
+        var bestLayerFrames = -1L
+        var bestLayerRenderHz = -1
+
+        fun flushLayer() {
+            val ln = currentLayer ?: return
+            if (!foregroundPackage.isNullOrBlank() && ln.contains(foregroundPackage) && layerFrames > 0L) {
+                if (layerFrames > bestLayerFrames) {
+                    bestLayerFrames = layerFrames
+                    bestLayerRenderHz = layerRenderHz
+                }
+            }
+        }
+
+        for (rawLine in dump.lineSequence()) {
+            val line = rawLine.trim()
+            when {
+                line.startsWith("layerName = ") -> {
+                    flushLayer()
+                    currentLayer = line.removePrefix("layerName = ").trim()
+                    layerFrames = -1L
+                    layerRenderHz = -1
+                }
+                line.startsWith("totalFrames = ") -> {
+                    val frames = line.removePrefix("totalFrames = ").trim().toLongOrNull() ?: -1L
+                    if (currentLayer == null && globalFrames < 0L) {
+                        globalFrames = frames
+                    } else if (currentLayer != null) {
+                        layerFrames = frames
+                    }
+                }
+                line.startsWith("displayRefreshRate = ") -> {
+                    val hz = line.removePrefix("displayRefreshRate = ").substringBefore(" ").trim().toIntOrNull() ?: -1
+                    if (displayHz < 0 && hz > 0) displayHz = hz
+                }
+                line.startsWith("renderRate = ") -> {
+                    val hz = line.removePrefix("renderRate = ").substringBefore(" ").trim().toIntOrNull() ?: -1
+                    if (currentLayer == null && globalRenderHz < 0) {
+                        globalRenderHz = hz
+                    } else if (currentLayer != null) {
+                        layerRenderHz = hz
+                    }
+                }
+            }
+        }
+        flushLayer()
+
+        val framesToUse = when {
+            bestLayerFrames > 0L -> bestLayerFrames
+            globalFrames >= 0L -> globalFrames
+            else -> -1L
+        }
+        val fps = if (framesToUse >= 0L && elapsedMs in 200L..12_000L) {
+            val rawFps = (framesToUse.toDouble() * 1000.0) / elapsedMs.toDouble()
+            val cap = if (displayHz > 0) displayHz.toDouble() else 144.0
+            rawFps.coerceIn(0.0, cap)
+        } else {
+            -1.0
+        }
+        val chosenRenderHz = if (bestLayerRenderHz > 0) bestLayerRenderHz else globalRenderHz
+
+        return JSONObject().apply {
+            put("fps", fps)
+            put("displayRefreshHz", displayHz)
+            put("renderRateHz", chosenRenderHz)
+        }.toString()
+    }
+
     override fun setRefreshRate(hz: Int): Boolean {
         val out = if (hz <= 0) {
-            runShell("cmd display reset-user-preferred-display-mode 0")
+            PersistentShell.exec("cmd display reset-user-preferred-display-mode 0")
         } else {
-            runShell("cmd display set-user-preferred-display-mode 2120 3000 $hz 0 false")
+            PersistentShell.exec("cmd display set-user-preferred-display-mode 2120 3000 $hz 0 false")
         }
         return !out.contains("Error", ignoreCase = true)
     }
@@ -215,8 +338,178 @@ class OxyUserService() : IOxyUserService.Stub() {
             "performance", "battery", "standard" -> mode.lowercase()
             else -> "standard"
         }
-        val out = runShell("cmd game mode $safeMode ${shellQuote(packageName.trim())}")
+        val out = PersistentShell.exec("cmd game mode $safeMode ${shellQuote(packageName.trim())}")
         return !out.contains("Error", ignoreCase = true)
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun ensureBinderApis() {
+        if (binderResolved) return
+        binderResolved = true
+        runCatching {
+            val smClass = Class.forName("android.os.ServiceManager")
+            val getService = smClass.getMethod("getService", String::class.java)
+
+            val atmBinder = getService.invoke(null, "activity_task") as? IBinder
+            if (atmBinder != null) {
+                val atmStub = Class.forName("android.app.IActivityTaskManager\$Stub")
+                val asInterface = atmStub.getMethod("asInterface", IBinder::class.java)
+                val atm = asInterface.invoke(null, atmBinder)
+                activityTaskManager = atm
+                if (atm != null) {
+                    val methods = atm.javaClass.methods
+                    atmGetTasksMethod = methods
+                        .filter { it.name == "getTasks" && it.parameterTypes.size in 1..4 }
+                        .minByOrNull { it.parameterTypes.size }
+                    atmResizeTaskMethod = methods.firstOrNull {
+                        it.name == "resizeTask" && it.parameterTypes.size in 2..3
+                    }
+                    atmSetFocusedTaskMethod = methods.firstOrNull {
+                        it.name == "setFocusedTask" && it.parameterTypes.size == 1
+                    }
+                    atmRemoveTaskMethod = methods.firstOrNull {
+                        it.name == "removeTask" && it.parameterTypes.size == 1
+                    }
+                }
+            }
+
+            val amBinder = getService.invoke(null, "activity") as? IBinder
+            if (amBinder != null) {
+                val amStub = Class.forName("android.app.IActivityManager\$Stub")
+                val asInterface = amStub.getMethod("asInterface", IBinder::class.java)
+                val am = asInterface.invoke(null, amBinder)
+                activityManager = am
+                if (am != null) {
+                    amMoveTaskToFrontMethod = am.javaClass.methods.firstOrNull {
+                        it.name == "moveTaskToFront" && it.parameterTypes.size in 2..3
+                    }
+                }
+            }
+
+            val wcClass = Class.forName("android.app.WindowConfiguration")
+            winConfigGetModeMethod = wcClass.getMethod("getWindowingMode")
+            winConfigGetBoundsMethod = wcClass.getMethod("getBounds")
+        }
+    }
+
+    private fun resizeTaskInternal(taskId: Int, rect: Rect): Boolean {
+        ensureBinderApis()
+        val binderOk = runCatching {
+            val atm = activityTaskManager ?: return@runCatching false
+            val m = atmResizeTaskMethod ?: return@runCatching false
+            when (m.parameterTypes.size) {
+                2 -> m.invoke(atm, taskId, rect)
+                3 -> m.invoke(atm, taskId, rect, 0)
+                else -> return@runCatching false
+            }
+            true
+        }.getOrDefault(false)
+        if (binderOk) return true
+
+        val out = PersistentShell.exec("am task resizeable $taskId 2 && am task resize $taskId ${rect.left} ${rect.top} ${rect.right} ${rect.bottom}")
+        return !out.contains("Error", ignoreCase = true)
+    }
+
+    private data class ParsedTask(
+        val taskId: Int,
+        val packageName: String,
+        val componentName: String,
+        val windowingMode: String,
+        val visible: Boolean,
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int,
+    )
+
+    @Suppress("UNCHECKED_CAST")
+    private fun queryRunningTasksFast(): List<ParsedTask> {
+        ensureBinderApis()
+        val atm = activityTaskManager
+        val method = atmGetTasksMethod
+        if (atm != null && method != null) {
+            val list = runCatching {
+                val rawList = when (method.parameterTypes.size) {
+                    1 -> method.invoke(atm, 20)
+                    2 -> method.invoke(atm, 20, false)
+                    3 -> method.invoke(atm, 20, false, false)
+                    4 -> method.invoke(atm, 20, false, false, 0)
+                    else -> null
+                } as? List<*>
+                rawList.orEmpty().mapNotNull { item ->
+                    extractRunningTaskInfo(item as? ActivityManager.RunningTaskInfo)
+                }
+            }.getOrNull()
+            if (list != null) return list
+        }
+        return parseRecentsFallback()
+    }
+
+    private fun extractRunningTaskInfo(info: ActivityManager.RunningTaskInfo?): ParsedTask? {
+        if (info == null) return null
+        val comp: ComponentName = info.topActivity ?: info.baseActivity ?: return null
+        val pkg = comp.packageName
+        if (pkg.isBlank() || pkg == "dev.dfd.oxydesk" || pkg == "com.android.launcher") return null
+
+        val taskId = info.taskId
+        if (taskId <= 0) return null
+
+        val visible = runCatching {
+            val field = info.javaClass.getField("isVisible")
+            field.getBoolean(info)
+        }.getOrElse { true }
+
+        var modeCode = 1
+        var bounds = Rect()
+        runCatching {
+            val cfgField = info.javaClass.getField("configuration")
+            val cfg = cfgField.get(info) as? Configuration
+            if (cfg != null) {
+                val wcField = cfg.javaClass.getField("windowConfiguration")
+                val wc = wcField.get(cfg)
+                if (wc != null) {
+                    modeCode = (winConfigGetModeMethod?.invoke(wc) as? Int) ?: 1
+                    bounds = (winConfigGetBoundsMethod?.invoke(wc) as? Rect) ?: Rect()
+                }
+            }
+        }
+
+        val modeLabel = when (modeCode) {
+            5 -> "freeform"
+            6 -> "multi-window"
+            else -> "fullscreen"
+        }
+
+        return ParsedTask(
+            taskId = taskId,
+            packageName = pkg,
+            componentName = comp.flattenToShortString(),
+            windowingMode = modeLabel,
+            visible = visible,
+            left = bounds.left,
+            top = bounds.top,
+            right = bounds.right,
+            bottom = bounds.bottom,
+        )
+    }
+
+    private fun parseRecentsFallback(): List<ParsedTask> {
+        val dump = PersistentShell.exec("dumpsys activity recents")
+        val tasks = mutableListOf<ParsedTask>()
+        val taskRegex = Regex("""\* Recent #\d+: Task\{[0-9a-fA-F]+ #(\d+)\s+type=(\S+)\s+(?:A=\d+:(\S+)|I=(\S+))""")
+        for (line in dump.lineSequence()) {
+            val m = taskRegex.find(line) ?: continue
+            val id = m.groupValues[1].toIntOrNull() ?: continue
+            val type = m.groupValues[2]
+            if (type != "standard") continue
+            val affinity = m.groupValues[3].ifBlank { m.groupValues[4].substringBefore('/') }
+            val pkg = affinity.substringBefore(':')
+            if (pkg.isBlank() || pkg == "dev.dfd.oxydesk" || pkg == "com.android.launcher") continue
+            if (tasks.any { it.taskId == id }) continue
+            tasks.add(ParsedTask(id, pkg, pkg, "fullscreen", true, 0, 0, 0, 0))
+            if (tasks.size >= 12) break
+        }
+        return tasks
     }
 
     private fun readCpuUsagePercent(): Double {
@@ -245,8 +538,7 @@ class OxyUserService() : IOxyUserService.Stub() {
         prevCpuTotal = total
         prevCpuIdle = idleAll
         if (dTotal <= 0L) return 0.0
-        val usage = ((dTotal - dIdle).toDouble() / dTotal.toDouble()) * 100.0
-        return usage.coerceIn(0.0, 100.0)
+        return (((dTotal - dIdle).toDouble() / dTotal.toDouble()) * 100.0).coerceIn(0.0, 100.0)
     }
 
     private fun readGpuBusyPercent(): Double {
@@ -313,220 +605,6 @@ class OxyUserService() : IOxyUserService.Stub() {
         return maxTemp
     }
 
-    private data class BatterySnapshot(
-        val level: Int,
-        val tempC: Double,
-        val voltageMv: Int,
-        val currentMa: Int,
-        val isCharging: Boolean,
-        val powerWatts: Double,
-    )
-
-    private fun readBatteryDumpsys(): BatterySnapshot {
-        val out = runShell("dumpsys battery")
-        var level = -1
-        var tempDeciC = -1
-        var voltageMv = 0
-        var currentMa = 0
-        var status = 0
-        for (line in out.lineSequence()) {
-            val t = line.trim()
-            when {
-                t.startsWith("level:") -> level = t.substringAfter(':').trim().toIntOrNull() ?: -1
-                t.startsWith("temperature:") -> tempDeciC = t.substringAfter(':').trim().toIntOrNull() ?: -1
-                t.startsWith("voltage:") -> voltageMv = t.substringAfter(':').trim().toIntOrNull() ?: 0
-                t.startsWith("Battery current") -> currentMa = t.substringAfter(':').trim().toIntOrNull() ?: 0
-                t.startsWith("status:") -> status = t.substringAfter(':').trim().toIntOrNull() ?: 0
-            }
-        }
-        val tempC = if (tempDeciC > 0) tempDeciC / 10.0 else -1.0
-        val watts = (abs(currentMa) / 1000.0) * (voltageMv / 1000.0)
-        return BatterySnapshot(
-            level = level,
-            tempC = tempC,
-            voltageMv = voltageMv,
-            currentMa = currentMa,
-            isCharging = status == 2 || status == 5,
-            powerWatts = (watts * 10.0).roundToInt() / 10.0,
-        )
-    }
-
-    private data class FpsSample(
-        val fps: Double,
-        val displayRefreshHz: Int,
-        val renderRateHz: Int,
-    )
-
-    private fun readTimestatsFps(foregroundPackage: String?): FpsSample {
-        val nowMs = SystemClock.elapsedRealtime()
-        val elapsedMs = if (lastFpsTimestampMs > 0L) nowMs - lastFpsTimestampMs else 0L
-        val dump = runShell("dumpsys SurfaceFlinger --timestats -dump")
-        runShell("dumpsys SurfaceFlinger --timestats -clear")
-        lastFpsTimestampMs = nowMs
-
-        if (dump.isBlank()) return FpsSample(-1.0, -1, -1)
-
-        var globalFrames = -1L
-        var displayHz = -1
-        var globalRenderHz = -1
-
-        var currentLayer: String? = null
-        var layerFrames = -1L
-        var layerRenderHz = -1
-
-        var bestLayerFrames = -1L
-        var bestLayerRenderHz = -1
-
-        fun flushLayer() {
-            val ln = currentLayer ?: return
-            if (!foregroundPackage.isNullOrBlank() && ln.contains(foregroundPackage) && layerFrames > 0L) {
-                if (layerFrames > bestLayerFrames) {
-                    bestLayerFrames = layerFrames
-                    bestLayerRenderHz = layerRenderHz
-                }
-            }
-        }
-
-        for (rawLine in dump.lineSequence()) {
-            val line = rawLine.trim()
-            when {
-                line.startsWith("layerName = ") -> {
-                    flushLayer()
-                    currentLayer = line.removePrefix("layerName = ").trim()
-                    layerFrames = -1L
-                    layerRenderHz = -1
-                }
-                line.startsWith("totalFrames = ") -> {
-                    val frames = line.removePrefix("totalFrames = ").trim().toLongOrNull() ?: -1L
-                    if (currentLayer == null && globalFrames < 0L) {
-                        globalFrames = frames
-                    } else if (currentLayer != null) {
-                        layerFrames = frames
-                    }
-                }
-                line.startsWith("displayRefreshRate = ") -> {
-                    val hz = line.removePrefix("displayRefreshRate = ").substringBefore(" ").trim().toIntOrNull() ?: -1
-                    if (displayHz < 0 && hz > 0) displayHz = hz
-                }
-                line.startsWith("renderRate = ") -> {
-                    val hz = line.removePrefix("renderRate = ").substringBefore(" ").trim().toIntOrNull() ?: -1
-                    if (currentLayer == null && globalRenderHz < 0) {
-                        globalRenderHz = hz
-                    } else if (currentLayer != null) {
-                        layerRenderHz = hz
-                    }
-                }
-            }
-        }
-        flushLayer()
-
-        val framesToUse = when {
-            bestLayerFrames > 0L -> bestLayerFrames
-            globalFrames >= 0L -> globalFrames
-            else -> -1L
-        }
-        val fps = if (framesToUse >= 0L && elapsedMs in 200L..10_000L) {
-            val rawFps = (framesToUse.toDouble() * 1000.0) / elapsedMs.toDouble()
-            val cap = if (displayHz > 0) displayHz.toDouble() else 144.0
-            rawFps.coerceIn(0.0, cap)
-        } else {
-            -1.0
-        }
-        val chosenRenderHz = if (bestLayerRenderHz > 0) bestLayerRenderHz else globalRenderHz
-        return FpsSample(
-            fps = fps,
-            displayRefreshHz = displayHz,
-            renderRateHz = chosenRenderHz,
-        )
-    }
-
-    private data class ParsedTask(
-        val taskId: Int,
-        val packageName: String,
-        val componentName: String,
-        val windowingMode: String,
-        val visible: Boolean,
-        val left: Int,
-        val top: Int,
-        val right: Int,
-        val bottom: Int,
-    )
-
-    private fun parseRunningTasks(): List<ParsedTask> {
-        val dump = runShell("dumpsys activity activities")
-        val tasks = mutableListOf<ParsedTask>()
-
-        val taskHeaderRegex = Regex("""\* Task\{[0-9a-fA-F]+ #(\d+)\s+type=(\S+)\s+A=\d+:(\S+).*?visible=(true|false).*?mode=(\S+)""")
-        val boundsRegex = Regex("""^\s*mBounds=Rect\((-?\d+),\s*(-?\d+)\s*-\s*(-?\d+),\s*(-?\d+)\)""")
-        val topCompRegex = Regex("""mActivityComponent=([^\s]+)""")
-        val topActivityRegex = Regex("""topResumedActivity=ActivityRecord\{[^\s]+\s+u\d+\s+([^\s]+)""")
-
-        var curId = -1
-        var curType = ""
-        var curAffinityPkg = ""
-        var curVisible = false
-        var curMode = "fullscreen"
-        var curBounds: IntArray? = null
-        var curComp = ""
-
-        fun commitCurrent() {
-            if (curId <= 0 || curType != "standard") return
-            val pkg = curComp.substringBefore('/').ifBlank { curAffinityPkg.substringBefore(':') }
-            if (pkg.isBlank() || pkg == "dev.dfd.oxydesk" || pkg == "com.android.launcher") return
-            if (tasks.any { it.taskId == curId }) return
-            val b = curBounds
-            tasks.add(
-                ParsedTask(
-                    taskId = curId,
-                    packageName = pkg,
-                    componentName = curComp.ifBlank { pkg },
-                    windowingMode = curMode,
-                    visible = curVisible,
-                    left = b?.get(0) ?: 0,
-                    top = b?.get(1) ?: 0,
-                    right = b?.get(2) ?: 0,
-                    bottom = b?.get(3) ?: 0,
-                ),
-            )
-        }
-
-        for (line in dump.lineSequence()) {
-            val headerMatch = taskHeaderRegex.find(line)
-            if (headerMatch != null) {
-                commitCurrent()
-                curId = headerMatch.groupValues[1].toIntOrNull() ?: -1
-                curType = headerMatch.groupValues[2]
-                curAffinityPkg = headerMatch.groupValues[3]
-                curVisible = headerMatch.groupValues[4] == "true"
-                curMode = headerMatch.groupValues[5]
-                curBounds = null
-                curComp = ""
-                continue
-            }
-            if (curId <= 0) continue
-
-            if (curBounds == null) {
-                val bm = boundsRegex.find(line)
-                if (bm != null) {
-                    curBounds = intArrayOf(
-                        bm.groupValues[1].toIntOrNull() ?: 0,
-                        bm.groupValues[2].toIntOrNull() ?: 0,
-                        bm.groupValues[3].toIntOrNull() ?: 0,
-                        bm.groupValues[4].toIntOrNull() ?: 0,
-                    )
-                }
-            }
-            if (curComp.isBlank()) {
-                val tm = topActivityRegex.find(line) ?: topCompRegex.find(line)
-                if (tm != null) {
-                    curComp = tm.groupValues[1]
-                }
-            }
-        }
-        commitCurrent()
-        return tasks
-    }
-
     private fun readTextFile(file: File): String? =
         runCatching { if (file.canRead()) file.readText() else null }.getOrNull()
 
@@ -535,18 +613,4 @@ class OxyUserService() : IOxyUserService.Stub() {
 
     private fun shellQuote(value: String): String =
         "'" + value.replace("'", "'\\''") + "'"
-
-    private fun runShell(command: String): String {
-        return runCatching {
-            val process = ProcessBuilder("sh", "-c", command)
-                .redirectErrorStream(true)
-                .start()
-            val finished = process.waitFor(4, TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                return@runCatching "Timeout"
-            }
-            process.inputStream.bufferedReader().use { it.readText() }
-        }.getOrElse { it.message.orEmpty() }
-    }
 }

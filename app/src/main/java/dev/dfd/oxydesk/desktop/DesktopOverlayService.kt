@@ -20,12 +20,14 @@ import dev.dfd.oxydesk.MainActivity
 import dev.dfd.oxydesk.R
 import dev.dfd.oxydesk.core.shizuku.ShizukuManager
 import dev.dfd.oxydesk.core.state.OxyDeskState
+import dev.dfd.oxydesk.core.telemetry.BatteryBadgeState
 import dev.dfd.oxydesk.core.telemetry.TelemetryCollector
 import dev.dfd.oxydesk.core.windowing.FreeformWindowManager
 import dev.dfd.oxydesk.core.windowing.WindowPreset
 import dev.dfd.oxydesk.gamemode.GameHubHandleUi
 import dev.dfd.oxydesk.gamemode.GameHubPanelUi
 import dev.dfd.oxydesk.gamemode.TelemetryHudUi
+import dev.dfd.oxydesk.ui.theme.OxyVisualTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -77,8 +80,12 @@ class DesktopOverlayService : Service() {
     private var gamePanelHost: OverlayHost? = null
     private var hudHost: OverlayHost? = null
 
+    private var taskbarParams: WindowManager.LayoutParams? = null
+    private var startMenuParams: WindowManager.LayoutParams? = null
     private var gameHandleParams: WindowManager.LayoutParams? = null
+    private var gamePanelParams: WindowManager.LayoutParams? = null
     private var hudParams: WindowManager.LayoutParams? = null
+
     private var hudLockedApplied: Boolean? = null
     private var windowsRefreshJob: Job? = null
     private var hasProcessedCommand = false
@@ -88,6 +95,7 @@ class DesktopOverlayService : Service() {
         windowManager = getSystemService(WindowManager::class.java)
         OxyDeskState.init(this)
         ShizukuManager.init(this)
+        BatteryBadgeState.register(this)
         ensureNotificationChannel()
         startForegroundCompat()
 
@@ -149,6 +157,8 @@ class DesktopOverlayService : Service() {
     override fun onDestroy() {
         windowsRefreshJob?.cancel()
         TelemetryCollector.release("hud_overlay")
+        TelemetryCollector.release("game_panel")
+        BatteryBadgeState.unregister(this)
         removeAllOverlays()
         serviceScope.cancel()
         super.onDestroy()
@@ -190,6 +200,22 @@ class DesktopOverlayService : Service() {
                     checkStopIfIdle()
                 }
         }
+
+        // Atualiza blur nativo GPU dos overlays quando o tema visual muda
+        serviceScope.launch {
+            OxyDeskState.visualTheme.drop(1).collect { theme ->
+                refreshAllOverlayBlur(theme)
+            }
+        }
+
+        // Refresh orientado a eventos quando o app em foco muda
+        serviceScope.launch {
+            OxyDeskState.foregroundPackage.drop(1).collect {
+                if (taskbarHost != null) {
+                    FreeformWindowManager.refreshRunningWindows(this@DesktopOverlayService)
+                }
+            }
+        }
     }
 
     private data class OverlayVisibilitySnapshot(
@@ -212,6 +238,7 @@ class DesktopOverlayService : Service() {
 
     private fun syncTaskbar(show: Boolean) {
         if (show && taskbarHost == null) {
+            val dm = resources.displayMetrics
             val host = createOverlayComposeView(this) {
                 TaskbarUi(
                     onToggleStartMenu = { OxyDeskState.toggleStartMenu() },
@@ -240,8 +267,19 @@ class DesktopOverlayService : Service() {
                         OxyDeskState.setGameHubEnabled(true)
                         OxyDeskState.toggleGamePanel()
                     },
+                    onOpenSettings = {
+                        startActivity(
+                            Intent(this@DesktopOverlayService, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
                     onBack = { OxyAccessibilityService.performBackAction() },
-                    onHome = { OxyAccessibilityService.performHomeAction() },
+                    onHome = {
+                        startActivity(
+                            Intent(this@DesktopOverlayService, DesktopLauncherActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
                     onRecents = { OxyAccessibilityService.performRecentsAction() },
                     onExitDesktop = {
                         OxyDeskState.setDesktopModeActive(false)
@@ -249,18 +287,23 @@ class DesktopOverlayService : Service() {
                     },
                 )
             }
+            // Estreito ao componente (WRAP_CONTENT) + NOT_FOCUSABLE + NOT_TOUCH_MODAL para zero interferência no mouse
             val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                y = (10 * dm.density).roundToInt()
+                applyNativeBlur(this, 34, OxyDeskState.visualTheme.value)
             }
             if (safeAddView(host, params)) {
                 taskbarHost = host
+                taskbarParams = params
                 startWindowsRefreshLoop()
             }
         } else if (!show && taskbarHost != null) {
@@ -268,6 +311,7 @@ class DesktopOverlayService : Service() {
             windowsRefreshJob = null
             safeRemoveView(taskbarHost)
             taskbarHost = null
+            taskbarParams = null
         }
     }
 
@@ -276,7 +320,7 @@ class DesktopOverlayService : Service() {
         windowsRefreshJob = serviceScope.launch {
             while (isActive) {
                 FreeformWindowManager.refreshRunningWindows(this@DesktopOverlayService)
-                delay(2500L)
+                delay(4000L)
             }
         }
     }
@@ -284,8 +328,8 @@ class DesktopOverlayService : Service() {
     private fun syncStartMenu(show: Boolean) {
         if (show && startMenuHost == null) {
             val dm = resources.displayMetrics
-            val menuW = (dm.widthPixels * 0.48f).roundToInt().coerceIn((420 * dm.density).roundToInt(), (720 * dm.density).roundToInt())
-            val menuH = (dm.heightPixels * 0.68f).roundToInt().coerceIn((380 * dm.density).roundToInt(), (560 * dm.density).roundToInt())
+            val menuW = (dm.widthPixels * 0.46f).roundToInt().coerceIn((420 * dm.density).roundToInt(), (700 * dm.density).roundToInt())
+            val menuH = (dm.heightPixels * 0.66f).roundToInt().coerceIn((380 * dm.density).roundToInt(), (560 * dm.density).roundToInt())
 
             val host = createOverlayComposeView(this) {
                 StartMenuUi(
@@ -307,16 +351,19 @@ class DesktopOverlayService : Service() {
                     WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
                 PixelFormat.TRANSLUCENT,
             ).apply {
-                gravity = Gravity.BOTTOM or Gravity.START
-                x = (14 * dm.density).roundToInt()
-                y = (64 * dm.density).roundToInt()
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                x = -(menuW / 4)
+                y = (74 * dm.density).roundToInt()
+                applyNativeBlur(this, 36, OxyDeskState.visualTheme.value)
             }
             if (safeAddView(host, params)) {
                 startMenuHost = host
+                startMenuParams = params
             }
         } else if (!show && startMenuHost != null) {
             safeRemoveView(startMenuHost)
             startMenuHost = null
+            startMenuParams = null
         }
     }
 
@@ -328,12 +375,14 @@ class DesktopOverlayService : Service() {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.END or Gravity.TOP
                 x = 0
                 y = (dm.heightPixels * 0.28f).roundToInt()
+                applyNativeBlur(this, 24, OxyDeskState.visualTheme.value)
             }
             val host = createOverlayComposeView(this) {
                 val panelOpen = OxyDeskState.isGamePanelOpen.value
@@ -360,6 +409,7 @@ class DesktopOverlayService : Service() {
 
     private fun syncGamePanel(show: Boolean) {
         if (show && gamePanelHost == null) {
+            TelemetryCollector.acquire(this, "game_panel")
             val dm = resources.displayMetrics
             val host = createOverlayComposeView(this) {
                 GameHubPanelUi(
@@ -407,19 +457,24 @@ class DesktopOverlayService : Service() {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
                 x = (36 * dm.density).roundToInt()
                 y = 0
+                applyNativeBlur(this, 36, OxyDeskState.visualTheme.value)
             }
             if (safeAddView(host, params)) {
                 gamePanelHost = host
+                gamePanelParams = params
             }
         } else if (!show && gamePanelHost != null) {
+            TelemetryCollector.release("game_panel")
             safeRemoveView(gamePanelHost)
             gamePanelHost = null
+            gamePanelParams = null
         }
     }
 
@@ -439,6 +494,7 @@ class DesktopOverlayService : Service() {
                     gravity = Gravity.TOP or Gravity.START
                     x = (24 * dm.density).roundToInt()
                     y = (36 * dm.density).roundToInt()
+                    applyNativeBlur(this, 22, OxyDeskState.visualTheme.value)
                 }
                 val host = createOverlayComposeView(this) {
                     val isLocked = OxyDeskState.isTelemetryHudLocked.value
@@ -476,11 +532,42 @@ class DesktopOverlayService : Service() {
 
     private fun buildHudFlags(locked: Boolean): Int {
         var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         if (locked) {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
         return flags
+    }
+
+    private fun applyNativeBlur(
+        params: WindowManager.LayoutParams,
+        @Suppress("UNUSED_PARAMETER") radiusPx: Int,
+        @Suppress("UNUSED_PARAMETER") theme: OxyVisualTheme,
+    ) {
+        // FLAG_BLUR_BEHIND borra a tela inteira atrás da janela no OxygenOS Android 17.
+        // Mantemos apenas o vidro Liquid Glass nítido (gradiente translúcido + borda especular).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            params.blurBehindRadius = 0
+        }
+    }
+
+    private fun refreshAllOverlayBlur(theme: OxyVisualTheme) {
+        val pairs = listOf(
+            taskbarHost to (taskbarParams to 34),
+            startMenuHost to (startMenuParams to 36),
+            gameHandleHost to (gameHandleParams to 24),
+            gamePanelHost to (gamePanelParams to 36),
+            hudHost to (hudParams to 22),
+        )
+        for ((host, pPair) in pairs) {
+            val view = host?.view ?: continue
+            val params = pPair.first ?: continue
+            val radius = pPair.second
+            applyNativeBlur(params, radius, theme)
+            runCatching { windowManager.updateViewLayout(view, params) }
+        }
     }
 
     private fun safeAddView(host: OverlayHost, params: WindowManager.LayoutParams): Boolean =
@@ -516,6 +603,11 @@ class DesktopOverlayService : Service() {
         gamePanelHost = null
         gameHandleHost = null
         hudHost = null
+        taskbarParams = null
+        startMenuParams = null
+        gameHandleParams = null
+        gamePanelParams = null
+        hudParams = null
     }
 
     private fun stopSelfCleanly() {
@@ -555,7 +647,7 @@ class DesktopOverlayService : Service() {
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_oxydesk_tile)
             .setContentTitle("OxyDesk ativo")
-            .setContentText("Barra de tarefas e painel gamer prontos no OnePlus Pad 2")
+            .setContentText("Barra de tarefas Liquid Glass e painel gamer prontos")
             .setOngoing(true)
             .setContentIntent(openDashboardPi)
             .addAction(0, "Desativar tudo", stopAllPi)

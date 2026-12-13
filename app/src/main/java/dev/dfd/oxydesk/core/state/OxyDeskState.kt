@@ -6,6 +6,7 @@ import dev.dfd.oxydesk.core.windowing.AppRepository
 import dev.dfd.oxydesk.core.windowing.InstalledApp
 import dev.dfd.oxydesk.core.windowing.RunningWindow
 import dev.dfd.oxydesk.core.windowing.WindowPreset
+import dev.dfd.oxydesk.ui.theme.OxyVisualTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,7 +15,9 @@ object OxyDeskState {
 
     private const val PREFS_NAME = "oxydesk_prefs"
     private const val KEY_PINNED = "pinned_packages"
+    private const val KEY_DESKTOP_SHORTCUTS = "desktop_shortcuts"
     private const val KEY_PRESET = "preferred_preset"
+    private const val KEY_VISUAL_THEME = "visual_theme"
     private const val KEY_GAME_HUB = "game_hub_enabled"
     private const val KEY_HUD = "hud_visible"
     private const val KEY_HUD_LOCKED = "hud_locked"
@@ -48,8 +51,14 @@ object OxyDeskState {
     private val _pinnedPackages = MutableStateFlow<List<String>>(emptyList())
     val pinnedPackages: StateFlow<List<String>> = _pinnedPackages.asStateFlow()
 
+    private val _desktopShortcuts = MutableStateFlow<List<String>>(emptyList())
+    val desktopShortcuts: StateFlow<List<String>> = _desktopShortcuts.asStateFlow()
+
     private val _preferredPreset = MutableStateFlow(WindowPreset.FLUTUANTE_CENTRAL)
     val preferredPreset: StateFlow<WindowPreset> = _preferredPreset.asStateFlow()
+
+    private val _visualTheme = MutableStateFlow(OxyVisualTheme.LIQUID_GLASS)
+    val visualTheme: StateFlow<OxyVisualTheme> = _visualTheme.asStateFlow()
 
     private val _selectedRefreshRateHz = MutableStateFlow(0)
     val selectedRefreshRateHz: StateFlow<Int> = _selectedRefreshRateHz.asStateFlow()
@@ -67,17 +76,29 @@ object OxyDeskState {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = p
+
         val savedPinned = p.getString(KEY_PINNED, null)
-            ?.split(',')
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
+            ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
         if (!savedPinned.isNullOrEmpty()) {
             _pinnedPackages.value = savedPinned
         }
+
+        val savedShortcuts = p.getString(KEY_DESKTOP_SHORTCUTS, null)
+            ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+        if (!savedShortcuts.isNullOrEmpty()) {
+            _desktopShortcuts.value = savedShortcuts
+        }
+
         val savedPreset = p.getString(KEY_PRESET, null)
         _preferredPreset.value = runCatching {
             if (savedPreset != null) WindowPreset.valueOf(savedPreset) else WindowPreset.FLUTUANTE_CENTRAL
         }.getOrDefault(WindowPreset.FLUTUANTE_CENTRAL)
+
+        val savedTheme = p.getString(KEY_VISUAL_THEME, null)
+        _visualTheme.value = runCatching {
+            if (savedTheme != null) OxyVisualTheme.valueOf(savedTheme) else OxyVisualTheme.LIQUID_GLASS
+        }.getOrDefault(OxyVisualTheme.LIQUID_GLASS)
+
         _isGameHubEnabled.value = p.getBoolean(KEY_GAME_HUB, false)
         _isTelemetryHudVisible.value = p.getBoolean(KEY_HUD, false)
         _isTelemetryHudLocked.value = p.getBoolean(KEY_HUD_LOCKED, false)
@@ -91,6 +112,22 @@ object OxyDeskState {
             val defaults = AppRepository.defaultPinnedPackages(apps)
             _pinnedPackages.value = defaults
             prefs?.edit()?.putString(KEY_PINNED, defaults.joinToString(","))?.apply()
+        }
+        if (_desktopShortcuts.value.isEmpty()) {
+            val popularOrder = AppRepository.defaultPinnedPackages(apps) + listOf(
+                "com.oneplus.gallery",
+                "com.android.vending",
+                "com.google.android.youtube",
+                "com.oneplus.deskclock",
+            )
+            val available = apps.map { it.packageName }.toSet()
+            val defaultDesktop = popularOrder.filter { it in available }.distinct().toMutableList()
+            for (app in apps) {
+                if (defaultDesktop.size >= 8) break
+                if (app.packageName !in defaultDesktop) defaultDesktop.add(app.packageName)
+            }
+            _desktopShortcuts.value = defaultDesktop
+            prefs?.edit()?.putString(KEY_DESKTOP_SHORTCUTS, defaultDesktop.joinToString(","))?.apply()
         }
     }
 
@@ -151,19 +188,37 @@ object OxyDeskState {
         prefs?.edit()?.putString(KEY_PRESET, preset.name)?.apply()
     }
 
+    fun setVisualTheme(theme: OxyVisualTheme) {
+        _visualTheme.value = theme
+        prefs?.edit()?.putString(KEY_VISUAL_THEME, theme.name)?.apply()
+    }
+
     fun setSelectedRefreshRateHz(hz: Int) {
         _selectedRefreshRateHz.value = hz
     }
 
     fun togglePinPackage(pkg: String) {
         val current = _pinnedPackages.value.toMutableList()
-        if (current.contains(pkg)) {
-            current.remove(pkg)
-        } else {
-            current.add(pkg)
-        }
+        if (current.contains(pkg)) current.remove(pkg) else current.add(pkg)
         _pinnedPackages.value = current
         prefs?.edit()?.putString(KEY_PINNED, current.joinToString(","))?.apply()
+    }
+
+    fun addDesktopShortcut(pkg: String) {
+        val current = _desktopShortcuts.value.toMutableList()
+        if (!current.contains(pkg)) {
+            current.add(pkg)
+            _desktopShortcuts.value = current
+            prefs?.edit()?.putString(KEY_DESKTOP_SHORTCUTS, current.joinToString(","))?.apply()
+        }
+    }
+
+    fun removeDesktopShortcut(pkg: String) {
+        val current = _desktopShortcuts.value.toMutableList()
+        if (current.remove(pkg)) {
+            _desktopShortcuts.value = current
+            prefs?.edit()?.putString(KEY_DESKTOP_SHORTCUTS, current.joinToString(","))?.apply()
+        }
     }
 
     fun updateOpenWindows(windows: List<RunningWindow>) {

@@ -2,6 +2,8 @@ package dev.dfd.oxydesk.desktop
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import dev.dfd.oxydesk.core.state.OxyDeskState
@@ -10,6 +12,8 @@ import java.lang.ref.WeakReference
 class OxyAccessibilityService : AccessibilityService() {
 
     companion object {
+        private const val DEBOUNCE_MS = 250L
+
         @Volatile
         private var instanceRef: WeakReference<OxyAccessibilityService>? = null
 
@@ -23,9 +27,14 @@ class OxyAccessibilityService : AccessibilityService() {
 
         fun performRecentsAction(): Boolean =
             instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_RECENTS) ?: false
+    }
 
-        fun performNotificationsAction(): Boolean =
-            instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) ?: false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingPackage: String = ""
+    private val applyForegroundRunnable = Runnable {
+        if (pendingPackage.isNotBlank()) {
+            OxyDeskState.setForegroundPackage(pendingPackage)
+        }
     }
 
     override fun onServiceConnected() {
@@ -34,17 +43,19 @@ class OxyAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString().orEmpty()
-            if (pkg.isNotBlank() &&
-                pkg != packageName &&
-                pkg != "com.android.systemui" &&
-                pkg != "com.coloros.smartsidebar"
-            ) {
-                OxyDeskState.setForegroundPackage(pkg)
-            }
+        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString().orEmpty()
+        if (pkg.isBlank() ||
+            pkg == packageName ||
+            pkg == "com.android.systemui" ||
+            pkg == "com.coloros.smartsidebar"
+        ) {
+            return
         }
+        if (pkg == pendingPackage && OxyDeskState.foregroundPackage.value == pkg) return
+        pendingPackage = pkg
+        mainHandler.removeCallbacks(applyForegroundRunnable)
+        mainHandler.postDelayed(applyForegroundRunnable, DEBOUNCE_MS)
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
@@ -65,7 +76,13 @@ class OxyAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(applyForegroundRunnable)
+        super.onDestroy()
+    }
+
     override fun onUnbind(intent: Intent?): Boolean {
+        mainHandler.removeCallbacks(applyForegroundRunnable)
         instanceRef = null
         return super.onUnbind(intent)
     }

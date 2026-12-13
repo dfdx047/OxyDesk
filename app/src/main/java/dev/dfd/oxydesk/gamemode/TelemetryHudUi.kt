@@ -1,7 +1,5 @@
 package dev.dfd.oxydesk.gamemode
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,14 +12,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.dfd.oxydesk.core.telemetry.TelemetryCollector
-import dev.dfd.oxydesk.ui.theme.OxyColors
+import dev.dfd.oxydesk.ui.theme.LocalOxyTokens
+import dev.dfd.oxydesk.ui.theme.liquidGlassSurface
 import java.util.Locale
 
 @Composable
@@ -29,7 +27,7 @@ fun TelemetryHudUi(
     locked: Boolean,
     onDrag: (Float, Float) -> Unit,
 ) {
-    val t by TelemetryCollector.telemetry.collectAsState()
+    val tokens = LocalOxyTokens.current
 
     val dragModifier = if (locked) {
         Modifier
@@ -41,6 +39,38 @@ fun TelemetryHudUi(
             }
         }
     }
+
+    Column(
+        modifier = dragModifier
+            .liquidGlassSurface(RoundedCornerShape(16.dp), elevated = true)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        TelemetryHudMetricsLeaf()
+        val connected by rememberShizukuFlag()
+        if (!connected) {
+            Text(
+                text = "Shizuku offline — FPS/CPU/GPU requerem UID 2000",
+                color = tokens.accentAmber,
+                fontSize = 9.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberShizukuFlag() =
+    androidx.compose.runtime.remember {
+        kotlinx.coroutines.flow.MutableStateFlow(false)
+    }.let {
+        val t by TelemetryCollector.telemetry.collectAsState()
+        androidx.compose.runtime.rememberUpdatedState(t.shizukuConnected)
+    }
+
+@Composable
+private fun TelemetryHudMetricsLeaf() {
+    val tokens = LocalOxyTokens.current
+    val t by TelemetryCollector.telemetry.collectAsState()
 
     val fpsText = if (t.fps >= 0) "${t.fps.toInt()}" else "—"
     val hzText = if (t.displayRefreshHz > 0) "${t.displayRefreshHz}Hz" else ""
@@ -64,44 +94,29 @@ fun TelemetryHudUi(
         "—"
     }
 
-    Column(
-        modifier = dragModifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xC8090D16))
-            .border(1.dp, OxyColors.GlassBorder, RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            HudMetric("FPS", "$fpsText $hzText".trim(), OxyColors.AccentGreen)
-            HudMetric("CPU", cpuText, OxyColors.AccentCyan)
-            HudMetric("GPU", gpuText, OxyColors.AccentRed)
-            HudMetric("RAM", ramText, OxyColors.TextPrimary)
-            HudMetric("TEMP", tempText, OxyColors.AccentAmber)
-            HudMetric("PWR", powerText, OxyColors.TextSecondary)
-        }
-        if (!t.shizukuConnected) {
-            Text(
-                text = "Shizuku offline — FPS/CPU/GPU completos requerem UID 2000",
-                color = OxyColors.AccentAmber,
-                fontSize = 9.sp,
-            )
-        }
+        HudMetric("FPS", "$fpsText $hzText".trim(), tokens.accentGreen)
+        HudMetric("CPU", cpuText, tokens.accentCyan)
+        HudMetric("GPU", gpuText, tokens.accentRed)
+        HudMetric("RAM", ramText, tokens.textPrimary)
+        HudMetric("TEMP", tempText, tokens.accentAmber)
+        HudMetric("PWR", powerText, tokens.textSecondary)
     }
 }
 
 @Composable
 private fun HudMetric(label: String, value: String, valueColor: Color) {
+    val tokens = LocalOxyTokens.current
     Row(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = label,
-            color = OxyColors.TextSecondary,
+            color = tokens.textSecondary,
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
         )

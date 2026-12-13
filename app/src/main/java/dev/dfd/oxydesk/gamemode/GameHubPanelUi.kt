@@ -1,7 +1,5 @@
 package dev.dfd.oxydesk.gamemode
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,9 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -50,7 +45,9 @@ import dev.dfd.oxydesk.core.state.OxyDeskState
 import dev.dfd.oxydesk.core.telemetry.TelemetryCollector
 import dev.dfd.oxydesk.core.windowing.InstalledApp
 import dev.dfd.oxydesk.desktop.AppBitmapIcon
-import dev.dfd.oxydesk.ui.theme.OxyColors
+import dev.dfd.oxydesk.ui.theme.LocalOxyTokens
+import dev.dfd.oxydesk.ui.theme.liquidGlassSurface
+import dev.dfd.oxydesk.ui.theme.mouseHoverGlass
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -67,6 +64,7 @@ fun GameHubPanelUi(
     onOpenWirelessCast: () -> Unit,
     onClosePanel: () -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     val hudVisible by OxyDeskState.isTelemetryHudVisible.collectAsState()
     val hudLocked by OxyDeskState.isTelemetryHudLocked.collectAsState()
     val taskbarForced by OxyDeskState.isTaskbarForcedInGame.collectAsState()
@@ -75,7 +73,6 @@ fun GameHubPanelUi(
     val installedApps by OxyDeskState.installedApps.collectAsState()
     val pinnedPkgs by OxyDeskState.pinnedPackages.collectAsState()
     val selectedHz by OxyDeskState.selectedRefreshRateHz.collectAsState()
-    val telemetry by TelemetryCollector.telemetry.collectAsState()
 
     val appsByPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
     val quickApps = remember(pinnedPkgs, appsByPkg, installedApps) {
@@ -88,10 +85,8 @@ fun GameHubPanelUi(
 
     Column(
         modifier = Modifier
-            .width(340.dp)
-            .clip(RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp))
-            .background(OxyColors.GlassDark)
-            .border(1.dp, OxyColors.GlassBorder, RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp))
+            .width(344.dp)
+            .liquidGlassSurface(RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp), elevated = true)
             .padding(16.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -104,44 +99,30 @@ fun GameHubPanelUi(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "OxyDesk Painel Gamer",
-                    color = OxyColors.TextPrimary,
+                    color = tokens.textPrimary,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     text = "Em foco: $activeAppName",
-                    color = OxyColors.AccentCyan,
+                    color = tokens.accentCyan,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             IconButton(onClick = onClosePanel) {
-                Icon(Icons.Rounded.Close, "Fechar painel", tint = OxyColors.TextSecondary)
+                Icon(Icons.Rounded.Close, "Fechar painel", tint = tokens.textSecondary)
             }
         }
 
-        // Resumo rápido ao vivo
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(OxyColors.SurfaceElevated)
-                .padding(10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            MiniStat("FPS", if (telemetry.fps >= 0) String.format(Locale.US, "%.0f", telemetry.fps) else "—", OxyColors.AccentGreen)
-            MiniStat("CPU", if (telemetry.cpuPercent >= 0) "${telemetry.cpuPercent.toInt()}%" else "—", OxyColors.AccentCyan)
-            MiniStat("GPU", if (telemetry.gpuPercent >= 0) "${telemetry.gpuPercent.toInt()}%" else "—", OxyColors.AccentRed)
-            MiniStat("TEMP", if (telemetry.peakTempC > 0) "${telemetry.peakTempC.toInt()}°C" else "—", OxyColors.AccentAmber)
-        }
+        // Folha isolada de resumo ao vivo
+        GameHubStatsLeaf()
 
-        // Switches de HUD e Taskbar no jogo
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0x1EFFFFFF))
+                .liquidGlassSurface(RoundedCornerShape(16.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -168,11 +149,10 @@ fun GameHubPanelUi(
             }
         }
 
-        // Abrir app em janela flutuante sobre o jogo
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = "Abrir em janela flutuante sobre o jogo",
-                color = OxyColors.TextSecondary,
+                color = tokens.textSecondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -183,9 +163,8 @@ fun GameHubPanelUi(
                 for (app in quickApps) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(OxyColors.SurfaceElevated)
-                            .border(1.dp, OxyColors.GlassBorder, RoundedCornerShape(10.dp))
+                            .mouseHoverGlass(RoundedCornerShape(12.dp))
+                            .liquidGlassSurface(RoundedCornerShape(12.dp))
                             .clickable { onLaunchFloatingApp(app) }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -194,7 +173,7 @@ fun GameHubPanelUi(
                         AppBitmapIcon(bitmap = app.iconBitmap, label = app.label, sizeDp = 18)
                         Text(
                             text = app.label,
-                            color = OxyColors.TextPrimary,
+                            color = tokens.textPrimary,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -204,13 +183,12 @@ fun GameHubPanelUi(
             }
         }
 
-        HorizontalDivider(color = OxyColors.GlassBorder)
+        HorizontalDivider(color = tokens.specularMid)
 
-        // Taxa de atualização da tela (OnePlus Pad 2: 60 / 90 / 120 / 144 Hz)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = "Taxa de atualização (OnePlus Pad 2)",
-                color = OxyColors.TextSecondary,
+                color = tokens.textSecondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -224,15 +202,17 @@ fun GameHubPanelUi(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) OxyColors.AccentCyan else OxyColors.SurfaceElevated)
+                            .liquidGlassSurface(
+                                shape = RoundedCornerShape(10.dp),
+                                activeAccent = if (active) tokens.accentCyan else null,
+                            )
                             .clickable { onSetRefreshRate(hz) }
                             .padding(vertical = 7.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = if (hz == 0) label else "${label}Hz",
-                            color = if (active) Color(0xFF04131D) else OxyColors.TextPrimary,
+                            color = if (active) Color.White else tokens.textPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -241,12 +221,11 @@ fun GameHubPanelUi(
             }
         }
 
-        // Perfil Game Mode nativo do Android (cmd game)
         if (fgPkg.isNotBlank()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Perfil de desempenho ($activeAppName)",
-                    color = OxyColors.TextSecondary,
+                    color = tokens.textSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -263,16 +242,14 @@ fun GameHubPanelUi(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(OxyColors.SurfaceElevated)
-                                .border(1.dp, OxyColors.GlassBorder, RoundedCornerShape(8.dp))
+                                .liquidGlassSurface(RoundedCornerShape(10.dp))
                                 .clickable { onSetGameMode(fgPkg, modeKey) }
                                 .padding(vertical = 7.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = modeLabel,
-                                color = OxyColors.TextPrimary,
+                                color = tokens.textPrimary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium,
                             )
@@ -282,13 +259,12 @@ fun GameHubPanelUi(
             }
         }
 
-        HorizontalDivider(color = OxyColors.GlassBorder)
+        HorizontalDivider(color = tokens.specularMid)
 
-        // Atalhos nativos OxygenOS descobertos na Etapa 1
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = "Recursos nativos OxygenOS",
-                color = OxyColors.TextSecondary,
+                color = tokens.textSecondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -296,34 +272,38 @@ fun GameHubPanelUi(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                NativeActionPill(
-                    icon = Icons.Rounded.Monitor,
-                    label = "Open Canvas",
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenOpenCanvas,
-                )
-                NativeActionPill(
-                    icon = Icons.Rounded.ViewSidebar,
-                    label = "Sidebar",
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenSmartSidebar,
-                )
-                NativeActionPill(
-                    icon = Icons.Rounded.Cast,
-                    label = "Transmitir",
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenWirelessCast,
-                )
+                NativeActionPill(Icons.Rounded.Monitor, "Open Canvas", Modifier.weight(1f), onOpenOpenCanvas)
+                NativeActionPill(Icons.Rounded.ViewSidebar, "Sidebar", Modifier.weight(1f), onOpenSmartSidebar)
+                NativeActionPill(Icons.Rounded.Cast, "Transmitir", Modifier.weight(1f), onOpenWirelessCast)
             }
         }
     }
 }
 
 @Composable
+private fun GameHubStatsLeaf() {
+    val tokens = LocalOxyTokens.current
+    val telemetry by TelemetryCollector.telemetry.collectAsState()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(RoundedCornerShape(16.dp))
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        MiniStat("FPS", if (telemetry.fps >= 0) String.format(Locale.US, "%.0f", telemetry.fps) else "—", tokens.accentGreen)
+        MiniStat("CPU", if (telemetry.cpuPercent >= 0) "${telemetry.cpuPercent.toInt()}%" else "—", tokens.accentCyan)
+        MiniStat("GPU", if (telemetry.gpuPercent >= 0) "${telemetry.gpuPercent.toInt()}%" else "—", tokens.accentRed)
+        MiniStat("TEMP", if (telemetry.peakTempC > 0) "${telemetry.peakTempC.toInt()}°C" else "—", tokens.accentAmber)
+    }
+}
+
+@Composable
 private fun MiniStat(label: String, value: String, color: Color) {
+    val tokens = LocalOxyTokens.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Text(label, color = OxyColors.TextSecondary, fontSize = 10.sp)
+        Text(label, color = tokens.textSecondary, fontSize = 10.sp)
     }
 }
 
@@ -334,6 +314,7 @@ private fun PanelSwitchRow(
     icon: ImageVector = Icons.Rounded.Speed,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -344,15 +325,15 @@ private fun PanelSwitchRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(icon, null, tint = OxyColors.AccentCyan, modifier = Modifier.size(16.dp))
-            Text(label, color = OxyColors.TextPrimary, fontSize = 12.sp)
+            Icon(icon, null, tint = tokens.accentCyan, modifier = Modifier.size(16.dp))
+            Text(label, color = tokens.textPrimary, fontSize = 12.sp)
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color(0xFF04131D),
-                checkedTrackColor = OxyColors.AccentCyan,
+                checkedTrackColor = tokens.accentCyan,
             ),
         )
     }
@@ -365,17 +346,17 @@ private fun NativeActionPill(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(OxyColors.SurfaceElevated)
-            .border(1.dp, OxyColors.GlassBorder, RoundedCornerShape(10.dp))
+            .mouseHoverGlass(RoundedCornerShape(12.dp))
+            .liquidGlassSurface(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(icon, null, tint = OxyColors.AccentCyan, modifier = Modifier.size(16.dp))
-        Text(label, color = OxyColors.TextPrimary, fontSize = 10.sp, maxLines = 1)
+        Icon(icon, null, tint = tokens.accentCyan, modifier = Modifier.size(16.dp))
+        Text(label, color = tokens.textPrimary, fontSize = 10.sp, maxLines = 1)
     }
 }

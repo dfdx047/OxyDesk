@@ -1,7 +1,5 @@
 package dev.dfd.oxydesk.gamemode
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
@@ -22,7 +20,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import dev.dfd.oxydesk.ui.theme.OxyColors
+import dev.dfd.oxydesk.ui.theme.LocalOxyTokens
+import dev.dfd.oxydesk.ui.theme.liquidGlassSurface
 
 @Composable
 fun GameHubHandleUi(
@@ -30,16 +29,17 @@ fun GameHubHandleUi(
     onTap: () -> Unit,
     onDragY: (Float) -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
+    val shape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
+
     Box(
         modifier = Modifier
             .width(34.dp)
             .height(92.dp)
-            .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
-            .background(if (isPanelOpen) OxyColors.AccentRed.copy(alpha = 0.9f) else Color(0xBB111827))
-            .border(
-                width = 1.dp,
-                color = if (isPanelOpen) Color.White.copy(alpha = 0.4f) else OxyColors.GlassBorder,
-                shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
+            .liquidGlassSurface(
+                shape = shape,
+                elevated = true,
+                activeAccent = if (isPanelOpen) tokens.accentRed else null,
             )
             .pointerInput(Unit) {
                 detectDragGestures { change, dragAmount ->
@@ -57,14 +57,15 @@ fun GameHubHandleUi(
                     .width(4.dp)
                     .height(22.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(alpha = 0.55f)),
+                    .let {
+                        it
+                    },
             )
-            Spacer(modifier = Modifier.height(6.dp))
             Icon(
                 imageVector = Icons.Rounded.SportsEsports,
                 contentDescription = "Abrir Painel Gamer",
-                tint = if (isPanelOpen) Color.White else OxyColors.AccentCyan,
-                modifier = Modifier.size(18.dp),
+                tint = if (isPanelOpen) Color.White else tokens.accentCyan,
+                modifier = Modifier.size(19.dp),
             )
         }
     }

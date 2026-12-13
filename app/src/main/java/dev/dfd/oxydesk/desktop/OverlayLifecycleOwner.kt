@@ -3,6 +3,8 @@ package dev.dfd.oxydesk.desktop
 import android.content.Context
 import android.view.View
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -16,6 +18,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import dev.dfd.oxydesk.core.state.OxyDeskState
 import dev.dfd.oxydesk.ui.theme.OxyDeskTheme
 
 class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
@@ -98,7 +101,8 @@ fun createOverlayComposeView(
             },
         )
         setContent {
-            OxyDeskTheme {
+            val visualTheme by OxyDeskState.visualTheme.collectAsState()
+            OxyDeskTheme(visualTheme = visualTheme) {
                 content()
             }
         }

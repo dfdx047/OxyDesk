@@ -19,11 +19,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * Coletor de telemetria desacoplado e sob demanda:
+ * - 0% CPU quando não há consumidor ativo (HUD, Painel Gamer ou Dashboard).
+ * - Loop rápido (1000ms): leitura direta de sysfs/proc via Binder + BatteryManager local (sem dumpsys battery).
+ * - Loop FPS (1500ms): SurfaceFlinger --timestats apenas quando Shizuku conectado.
+ */
 object TelemetryCollector {
 
     private const val TAG = "OxyDeskTelemetry"
@@ -33,14 +41,15 @@ object TelemetryCollector {
     val telemetry: StateFlow<HardwareTelemetry> = _telemetry.asStateFlow()
 
     private val activeConsumers = LinkedHashSet<String>()
-    private var pollingJob: Job? = null
+    private var fastJob: Job? = null
+    private var fpsJob: Job? = null
     private var timestatsActive = false
 
     @Synchronized
     fun acquire(context: Context, tag: String) {
         val added = activeConsumers.add(tag)
         if (added && activeConsumers.size == 1) {
-            startPolling(context.applicationContext)
+            startLoops(context.applicationContext)
         }
     }
 
@@ -48,24 +57,71 @@ object TelemetryCollector {
     fun release(tag: String) {
         activeConsumers.remove(tag)
         if (activeConsumers.isEmpty()) {
-            stopPolling()
+            stopLoops()
         }
     }
 
-    private fun startPolling(appContext: Context) {
-        pollingJob?.cancel()
-        pollingJob = scope.launch {
+    private fun startLoops(appContext: Context) {
+        fastJob?.cancel()
+        fpsJob?.cancel()
+
+        fastJob = scope.launch {
             while (isActive) {
-                val sample = collectOnce(appContext)
-                _telemetry.value = sample
+                val sample = collectFastOnce(appContext)
+                _telemetry.update { prev ->
+                    sample.copy(
+                        fps = if (sample.shizukuConnected) prev.fps else -1.0,
+                        renderRateHz = if (sample.shizukuConnected) prev.renderRateHz else -1,
+                        displayRefreshHz = if (prev.displayRefreshHz > 0 && sample.shizukuConnected) {
+                            prev.displayRefreshHz
+                        } else {
+                            sample.displayRefreshHz
+                        },
+                    )
+                }
                 delay(1000L)
+            }
+        }
+
+        fpsJob = scope.launch {
+            while (isActive) {
+                val connected = ShizukuManager.status.value == ShizukuStatus.CONNECTED
+                if (connected) {
+                    if (!timestatsActive) {
+                        ShizukuManager.setTimestatsEnabled(true)
+                        timestatsActive = true
+                    } else {
+                        val fgPkg = OxyDeskState.foregroundPackage.value
+                        val jsonStr = ShizukuManager.readFpsTimestatsJson(fgPkg)
+                        if (jsonStr.isNotBlank() && jsonStr != "{}") {
+                            runCatching {
+                                val obj = JSONObject(jsonStr)
+                                val fps = obj.optDouble("fps", -1.0)
+                                val dispHz = obj.optInt("displayRefreshHz", -1)
+                                val renderHz = obj.optInt("renderRateHz", -1)
+                                _telemetry.update { prev ->
+                                    prev.copy(
+                                        fps = fps,
+                                        displayRefreshHz = if (dispHz > 0) dispHz else prev.displayRefreshHz,
+                                        renderRateHz = renderHz,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (timestatsActive) {
+                    timestatsActive = false
+                }
+                delay(1500L)
             }
         }
     }
 
-    private fun stopPolling() {
-        pollingJob?.cancel()
-        pollingJob = null
+    private fun stopLoops() {
+        fastJob?.cancel()
+        fpsJob?.cancel()
+        fastJob = null
+        fpsJob = null
         if (timestatsActive) {
             timestatsActive = false
             scope.launch {
@@ -74,25 +130,23 @@ object TelemetryCollector {
         }
     }
 
-    private suspend fun collectOnce(context: Context): HardwareTelemetry {
+    private suspend fun collectFastOnce(context: Context): HardwareTelemetry {
+        val localBattery = readLocalBatteryAndDisplay(context)
         val isConnected = ShizukuManager.status.value == ShizukuStatus.CONNECTED
         if (isConnected) {
-            if (!timestatsActive) {
-                ShizukuManager.setTimestatsEnabled(true)
-                timestatsActive = true
-            }
-            val fgPkg = OxyDeskState.foregroundPackage.value
-            val jsonStr = ShizukuManager.readHardwareTelemetryJson(fgPkg)
+            val jsonStr = ShizukuManager.readFastHardwareTelemetryJson()
             if (jsonStr.isNotBlank()) {
-                return parseShizukuTelemetry(jsonStr, context)
+                return parseFastTelemetry(jsonStr, localBattery, context)
             }
-        } else if (timestatsActive) {
-            timestatsActive = false
         }
-        return collectBasicFallback(context)
+        return collectBasicFallback(localBattery, context)
     }
 
-    private fun parseShizukuTelemetry(raw: String, context: Context): HardwareTelemetry {
+    private fun parseFastTelemetry(
+        raw: String,
+        bat: LocalBatterySnapshot,
+        context: Context,
+    ): HardwareTelemetry {
         return runCatching {
             val obj = JSONObject(raw)
             val clustersArr = obj.optJSONArray("cpuClusters")
@@ -112,9 +166,7 @@ object TelemetryCollector {
             }
             HardwareTelemetry(
                 shizukuConnected = true,
-                fps = obj.optDouble("fps", -1.0),
-                displayRefreshHz = obj.optInt("displayRefreshHz", readDisplayHz(context)),
-                renderRateHz = obj.optInt("renderRateHz", -1),
+                displayRefreshHz = bat.displayRefreshHz,
                 cpuPercent = obj.optDouble("cpuPercent", -1.0),
                 cpuPeakMhz = obj.optInt("cpuPeakMhz", -1),
                 cpuClusters = clusters,
@@ -125,45 +177,75 @@ object TelemetryCollector {
                 ramTotalMb = obj.optInt("ramTotalMb", 0),
                 cpuTempC = obj.optDouble("cpuTempC", -1.0),
                 gpuTempC = obj.optDouble("gpuTempC", -1.0),
-                batteryLevel = obj.optInt("batteryLevel", -1),
-                batteryTempC = obj.optDouble("batteryTempC", -1.0),
-                powerWatts = obj.optDouble("powerWatts", -1.0),
-                isCharging = obj.optBoolean("isCharging", false),
+                batteryLevel = bat.level,
+                batteryTempC = bat.tempC,
+                powerWatts = bat.powerWatts,
+                isCharging = bat.isCharging,
             )
         }.getOrElse {
             Log.w(TAG, "Falha ao parsear telemetria JSON: ${it.message}")
-            collectBasicFallback(context)
+            collectBasicFallback(bat, context)
         }
     }
 
-    private fun collectBasicFallback(context: Context): HardwareTelemetry {
+    private fun collectBasicFallback(
+        bat: LocalBatterySnapshot,
+        context: Context,
+    ): HardwareTelemetry {
         val am = context.getSystemService(ActivityManager::class.java)
         val memInfo = ActivityManager.MemoryInfo()
         am?.getMemoryInfo(memInfo)
         val totalMb = (memInfo.totalMem / (1024L * 1024L)).toInt()
         val availMb = (memInfo.availMem / (1024L * 1024L)).toInt()
 
-        val batIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val tempRaw = batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
-        val status = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val tempC = if (tempRaw > 0) tempRaw / 10.0 else -1.0
-
         return HardwareTelemetry(
             shizukuConnected = false,
-            displayRefreshHz = readDisplayHz(context),
+            displayRefreshHz = bat.displayRefreshHz,
             ramUsedMb = (totalMb - availMb).coerceAtLeast(0),
             ramTotalMb = totalMb,
-            batteryLevel = level,
-            batteryTempC = tempC,
-            isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                status == BatteryManager.BATTERY_STATUS_FULL,
+            batteryLevel = bat.level,
+            batteryTempC = bat.tempC,
+            powerWatts = bat.powerWatts,
+            isCharging = bat.isCharging,
         )
     }
 
-    private fun readDisplayHz(context: Context): Int {
+    private data class LocalBatterySnapshot(
+        val level: Int,
+        val tempC: Double,
+        val powerWatts: Double,
+        val isCharging: Boolean,
+        val displayRefreshHz: Int,
+    )
+
+    private fun readLocalBatteryAndDisplay(context: Context): LocalBatterySnapshot {
+        val batIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val tempRaw = batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
+        val voltageMv = batIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+        val status = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val tempC = if (tempRaw > 0) tempRaw / 10.0 else -1.0
+
+        val bm = context.getSystemService(BatteryManager::class.java)
+        val currentUa = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: Int.MIN_VALUE
+        val watts = if (currentUa != Int.MIN_VALUE && voltageMv > 0) {
+            val currentMa = abs(currentUa) / 1000.0
+            val w = (currentMa / 1000.0) * (voltageMv / 1000.0)
+            (w * 10.0).roundToInt() / 10.0
+        } else {
+            -1.0
+        }
+
         val dm = context.getSystemService(DisplayManager::class.java)
         val hz = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 0f
-        return if (hz > 0f) hz.roundToInt() else -1
+
+        return LocalBatterySnapshot(
+            level = level,
+            tempC = tempC,
+            powerWatts = watts,
+            isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL,
+            displayRefreshHz = if (hz > 0f) hz.roundToInt() else -1,
+        )
     }
 }

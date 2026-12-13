@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.graphics.Rect
+import android.os.DeadObjectException
 import android.os.IBinder
 import android.util.Log
 import dev.dfd.oxydesk.BuildConfig
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 
 enum class ShizukuStatus(val labelPtBr: String) {
@@ -28,6 +30,7 @@ object ShizukuManager {
 
     private const val TAG = "OxyDeskShizuku"
     private const val REQUEST_CODE_SHIZUKU = 1042
+    private const val IPC_TIMEOUT_MS = 2500L
 
     private val _status = MutableStateFlow(ShizukuStatus.NOT_RUNNING)
     val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
@@ -68,9 +71,7 @@ object ShizukuManager {
         }
     }
 
-    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-        refreshStatus()
-    }
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { refreshStatus() }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         userService = null
@@ -137,12 +138,6 @@ object ShizukuManager {
         }
     }
 
-    fun reconnect() {
-        userService = null
-        bindingInFlight = false
-        refreshStatus()
-    }
-
     private fun bindServiceIfReady() {
         if (bindingInFlight || userService?.asBinder()?.isBinderAlive == true) return
         if (!Shizuku.pingBinder()) {
@@ -174,22 +169,24 @@ object ShizukuManager {
     }
 
     private suspend fun <T> withService(default: T, block: (IOxyUserService) -> T): T =
-        withContext(Dispatchers.IO) {
-            val svc = userService ?: return@withContext default
-            if (!svc.asBinder().isBinderAlive) {
-                userService = null
-                refreshStatus()
-                return@withContext default
-            }
-            runCatching { block(svc) }.getOrElse { err ->
-                Log.w(TAG, "Erro IPC no OxyUserService: ${err.message}")
-                if (err is android.os.DeadObjectException) {
+        withTimeoutOrNull(IPC_TIMEOUT_MS) {
+            withContext(Dispatchers.IO) {
+                val svc = userService ?: return@withContext default
+                if (!svc.asBinder().isBinderAlive) {
                     userService = null
                     refreshStatus()
+                    return@withContext default
                 }
-                default
+                runCatching { block(svc) }.getOrElse { err ->
+                    Log.w(TAG, "Erro IPC no OxyUserService: ${err.message}")
+                    if (err is DeadObjectException) {
+                        userService = null
+                        refreshStatus()
+                    }
+                    default
+                }
             }
-        }
+        } ?: default
 
     suspend fun launchFreeform(componentName: String, bounds: Rect): Boolean =
         withService(false) { svc ->
@@ -206,9 +203,9 @@ object ShizukuManager {
             svc.focusTask(taskId, componentName)
         }
 
-    suspend fun closePackage(packageName: String): Boolean =
+    suspend fun removeTask(taskId: Int): Boolean =
         withService(false) { svc ->
-            svc.closePackage(packageName)
+            svc.removeTask(taskId)
         }
 
     suspend fun getRunningTasksJson(): String =
@@ -222,9 +219,14 @@ object ShizukuManager {
         }
     }
 
-    suspend fun readHardwareTelemetryJson(foregroundPackage: String): String =
+    suspend fun readFastHardwareTelemetryJson(): String =
         withService("") { svc ->
-            svc.readHardwareTelemetryJson(foregroundPackage).orEmpty()
+            svc.readFastHardwareTelemetryJson().orEmpty()
+        }
+
+    suspend fun readFpsTimestatsJson(foregroundPackage: String): String =
+        withService("{}") { svc ->
+            svc.readFpsTimestatsJson(foregroundPackage).orEmpty()
         }
 
     suspend fun setRefreshRate(hz: Int): Boolean =

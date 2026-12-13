@@ -1,6 +1,7 @@
 package dev.dfd.oxydesk
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -14,12 +15,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import dev.dfd.oxydesk.core.shizuku.ShizukuManager
+import dev.dfd.oxydesk.core.state.HomeLauncherHelper
 import dev.dfd.oxydesk.core.state.OxyDeskState
 import dev.dfd.oxydesk.core.state.PermissionsHelper
 import dev.dfd.oxydesk.core.state.PermissionsSnapshot
 import dev.dfd.oxydesk.core.telemetry.TelemetryCollector
 import dev.dfd.oxydesk.core.windowing.FreeformWindowManager
 import dev.dfd.oxydesk.core.windowing.WindowPreset
+import dev.dfd.oxydesk.desktop.DesktopLauncherActivity
 import dev.dfd.oxydesk.desktop.DesktopOverlayService
 import dev.dfd.oxydesk.ui.dashboard.DashboardScreen
 import dev.dfd.oxydesk.ui.theme.OxyDeskTheme
@@ -28,6 +31,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private var permissionsState by mutableStateOf<PermissionsSnapshot?>(null)
+    private var isDefaultHome by mutableStateOf(false)
+    private var currentHomeLabel by mutableStateOf("")
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -54,13 +59,16 @@ class MainActivity : ComponentActivity() {
         refreshPermissions()
 
         setContent {
-            OxyDeskTheme {
+            val visualTheme by OxyDeskState.visualTheme.collectAsState()
+            OxyDeskTheme(visualTheme = visualTheme) {
                 val snap = permissionsState ?: PermissionsHelper.checkAll(this)
                 val shizukuStatus by ShizukuManager.status.collectAsState()
                 val syncedSnap = snap.copy(shizukuStatus = shizukuStatus)
 
                 DashboardScreen(
                     permissions = syncedSnap,
+                    isOxyDeskDefaultHome = isDefaultHome,
+                    currentHomeLabel = currentHomeLabel,
                     onRefreshPermissions = {
                         ShizukuManager.refreshStatus()
                         refreshPermissions()
@@ -87,6 +95,18 @@ class MainActivity : ComponentActivity() {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
+                    },
+                    onChooseDefaultHome = {
+                        startActivity(HomeLauncherHelper.homeSettingsIntent())
+                    },
+                    onOpenDesktopHome = {
+                        startActivity(
+                            Intent(this, DesktopLauncherActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
+                    onSelectVisualTheme = { theme ->
+                        OxyDeskState.setVisualTheme(theme)
                     },
                     onToggleDesktopMode = { enabled ->
                         if (ensureOverlayReady()) {
@@ -154,6 +174,8 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshPermissions() {
         permissionsState = PermissionsHelper.checkAll(this)
+        isDefaultHome = HomeLauncherHelper.isOxyDeskDefaultHome(this)
+        currentHomeLabel = HomeLauncherHelper.getCurrentDefaultHomeLabel(this)
     }
 
     private fun ensureOverlayReady(): Boolean {

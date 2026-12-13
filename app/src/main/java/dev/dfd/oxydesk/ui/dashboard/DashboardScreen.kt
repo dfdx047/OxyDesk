@@ -2,7 +2,7 @@ package dev.dfd.oxydesk.ui.dashboard
 
 import android.content.res.Configuration
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,11 +23,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -53,14 +56,18 @@ import androidx.compose.ui.unit.sp
 import dev.dfd.oxydesk.core.shizuku.ShizukuStatus
 import dev.dfd.oxydesk.core.state.OxyDeskState
 import dev.dfd.oxydesk.core.state.PermissionsSnapshot
-import dev.dfd.oxydesk.core.telemetry.HardwareTelemetry
 import dev.dfd.oxydesk.core.telemetry.TelemetryCollector
-import dev.dfd.oxydesk.ui.theme.OxyColors
+import dev.dfd.oxydesk.ui.theme.LocalOxyTokens
+import dev.dfd.oxydesk.ui.theme.OxyVisualTheme
+import dev.dfd.oxydesk.ui.theme.liquidGlassSurface
+import dev.dfd.oxydesk.ui.theme.mouseHoverGlass
 import java.util.Locale
 
 @Composable
 fun DashboardScreen(
     permissions: PermissionsSnapshot,
+    isOxyDeskDefaultHome: Boolean,
+    currentHomeLabel: String,
     onRefreshPermissions: () -> Unit,
     onRequestShizuku: () -> Unit,
     onOpenShizukuApp: () -> Unit,
@@ -68,6 +75,9 @@ fun DashboardScreen(
     onOpenAccessibilitySettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
     onRequestNotifications: () -> Unit,
+    onChooseDefaultHome: () -> Unit,
+    onOpenDesktopHome: () -> Unit,
+    onSelectVisualTheme: (OxyVisualTheme) -> Unit,
     onToggleDesktopMode: (Boolean) -> Unit,
     onToggleGameHub: (Boolean) -> Unit,
     onToggleHud: (Boolean) -> Unit,
@@ -75,18 +85,27 @@ fun DashboardScreen(
     onTestSideBySide: () -> Unit,
     onOpenStartMenu: () -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     val desktopActive by OxyDeskState.isDesktopModeActive.collectAsState()
     val gameHubEnabled by OxyDeskState.isGameHubEnabled.collectAsState()
     val hudVisible by OxyDeskState.isTelemetryHudVisible.collectAsState()
+    val visualTheme by OxyDeskState.visualTheme.collectAsState()
     val lastMsg by OxyDeskState.lastActionMessage.collectAsState()
-    val telemetry by TelemetryCollector.telemetry.collectAsState()
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val rootBg = if (visualTheme == OxyVisualTheme.LIQUID_GLASS) {
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF10203A), tokens.bgRoot),
+        )
+    } else {
+        Brush.verticalGradient(listOf(tokens.bgRoot, tokens.bgRoot))
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(OxyColors.BgRoot)
+            .background(rootBg)
             .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
@@ -105,8 +124,7 @@ fun DashboardScreen(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(OxyColors.AccentRed),
+                        .liquidGlassSurface(RoundedCornerShape(15.dp), activeAccent = tokens.accentRed),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Rounded.DesktopWindows, null, tint = Color.White, modifier = Modifier.size(26.dp))
@@ -114,20 +132,20 @@ fun DashboardScreen(
                 Column {
                     Text(
                         text = "OxyDesk",
-                        color = OxyColors.TextPrimary,
+                        color = tokens.textPrimary,
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Modo Desktop • Multijanela Freeform • Hub Gamer (OnePlus Pad 2)",
-                        color = OxyColors.TextSecondary,
+                        text = "Modo Desktop • Launcher Home • Hub Gamer (${visualTheme.labelPtBr})",
+                        color = tokens.textSecondary,
                         fontSize = 13.sp,
                     )
                 }
             }
 
             IconButton(onClick = onRefreshPermissions) {
-                Icon(Icons.Rounded.Refresh, "Atualizar status", tint = OxyColors.AccentCyan)
+                Icon(Icons.Rounded.Refresh, "Atualizar status", tint = tokens.accentCyan)
             }
         }
 
@@ -135,12 +153,10 @@ fun DashboardScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x2638BDF8))
-                    .border(1.dp, OxyColors.AccentCyan.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .liquidGlassSurface(RoundedCornerShape(14.dp), activeAccent = tokens.accentCyan)
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
             ) {
-                Text(text = lastMsg, color = OxyColors.AccentCyan, fontSize = 12.sp)
+                Text(text = lastMsg, color = tokens.textPrimary, fontSize = 12.sp)
             }
         }
 
@@ -154,6 +170,12 @@ fun DashboardScreen(
                     modifier = Modifier.weight(1.1f),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    HomeLauncherCard(
+                        isOxyDeskDefaultHome = isOxyDeskDefaultHome,
+                        currentHomeLabel = currentHomeLabel,
+                        onChooseDefaultHome = onChooseDefaultHome,
+                        onOpenDesktopHome = onOpenDesktopHome,
+                    )
                     ControlsCard(
                         desktopActive = desktopActive,
                         gameHubEnabled = gameHubEnabled,
@@ -165,13 +187,17 @@ fun DashboardScreen(
                         onTestSideBySide = onTestSideBySide,
                         onOpenStartMenu = onOpenStartMenu,
                     )
-                    TelemetryPreviewCard(telemetry)
+                    TelemetryPreviewCard()
                 }
 
                 Column(
                     modifier = Modifier.weight(0.9f),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    ThemeSelectorCard(
+                        currentTheme = visualTheme,
+                        onSelectTheme = onSelectVisualTheme,
+                    )
                     PermissionsCard(
                         permissions = permissions,
                         onRequestShizuku = onRequestShizuku,
@@ -185,6 +211,12 @@ fun DashboardScreen(
                 }
             }
         } else {
+            HomeLauncherCard(
+                isOxyDeskDefaultHome = isOxyDeskDefaultHome,
+                currentHomeLabel = currentHomeLabel,
+                onChooseDefaultHome = onChooseDefaultHome,
+                onOpenDesktopHome = onOpenDesktopHome,
+            )
             ControlsCard(
                 desktopActive = desktopActive,
                 gameHubEnabled = gameHubEnabled,
@@ -196,6 +228,7 @@ fun DashboardScreen(
                 onTestSideBySide = onTestSideBySide,
                 onOpenStartMenu = onOpenStartMenu,
             )
+            ThemeSelectorCard(currentTheme = visualTheme, onSelectTheme = onSelectVisualTheme)
             PermissionsCard(
                 permissions = permissions,
                 onRequestShizuku = onRequestShizuku,
@@ -205,8 +238,85 @@ fun DashboardScreen(
                 onOpenUsageSettings = onOpenUsageSettings,
                 onRequestNotifications = onRequestNotifications,
             )
-            TelemetryPreviewCard(telemetry)
+            TelemetryPreviewCard()
             DeviceAuditSummaryCard()
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HomeLauncherCard(
+    isOxyDeskDefaultHome: Boolean,
+    currentHomeLabel: String,
+    onChooseDefaultHome: () -> Unit,
+    onOpenDesktopHome: () -> Unit,
+) {
+    val tokens = LocalOxyTokens.current
+    DashboardCard(
+        title = "Launcher Padrão do Tablet",
+        icon = Icons.Rounded.Home,
+        accent = if (isOxyDeskDefaultHome) tokens.accentGreen else tokens.accentCyan,
+    ) {
+        Text(
+            text = if (isOxyDeskDefaultHome) {
+                "OxyDesk está definido como Home padrão — o botão Início abre sua Área de Trabalho com Taskbar Liquid Glass."
+            } else {
+                "Home atual: $currentHomeLabel. Você pode alternar para o OxyDesk quando quiser nas configurações de início."
+            },
+            color = tokens.textSecondary,
+            fontSize = 12.sp,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = onChooseDefaultHome,
+                colors = ButtonDefaults.buttonColors(containerColor = tokens.accentCyan),
+            ) {
+                Text("Escolher Launcher Padrão", color = Color(0xFF04131D), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(onClick = onOpenDesktopHome) {
+                Text("Abrir Área de Trabalho", color = tokens.textPrimary, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeSelectorCard(
+    currentTheme: OxyVisualTheme,
+    onSelectTheme: (OxyVisualTheme) -> Unit,
+) {
+    val tokens = LocalOxyTokens.current
+    DashboardCard(title = "Aparência e Vidro", icon = Icons.Rounded.Palette) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (theme in OxyVisualTheme.entries) {
+                val active = theme == currentTheme
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .mouseHoverGlass(RoundedCornerShape(14.dp))
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(14.dp),
+                            activeAccent = if (active) tokens.accentCyan else null,
+                        )
+                        .clickable { onSelectTheme(theme) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = theme.labelPtBr,
+                        color = if (active) Color.White else tokens.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    )
+                }
+            }
         }
     }
 }
@@ -224,15 +334,16 @@ private fun ControlsCard(
     onTestSideBySide: () -> Unit,
     onOpenStartMenu: () -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     DashboardCard(title = "Controles Principais", icon = Icons.Rounded.DesktopWindows) {
         ModeSwitchRow(
             title = "Modo Desktop",
-            subtitle = "Barra de tarefas persistente, Menu Iniciar e janelas livres",
+            subtitle = "Floating Liquid Glass Dock, Menu Iniciar e janelas livres",
             checked = desktopActive,
             icon = Icons.Rounded.DesktopWindows,
             onCheckedChange = onToggleDesktopMode,
         )
-        HorizontalDivider(color = OxyColors.GlassBorder)
+        HorizontalDivider(color = tokens.specularMid)
         ModeSwitchRow(
             title = "Modo Gamer (Puxador Lateral)",
             subtitle = "Aba discreta para abrir apps flutuantes, Hz e perfis de jogo",
@@ -240,7 +351,7 @@ private fun ControlsCard(
             icon = Icons.Rounded.SportsEsports,
             onCheckedChange = onToggleGameHub,
         )
-        HorizontalDivider(color = OxyColors.GlassBorder)
+        HorizontalDivider(color = tokens.specularMid)
         ModeSwitchRow(
             title = "HUD de Telemetria ao Vivo",
             subtitle = "Exibe FPS, CPU, GPU, RAM, temperatura e consumo em W",
@@ -249,10 +360,10 @@ private fun ControlsCard(
             onCheckedChange = onToggleHud,
         )
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = "Ações rápidas e testes de janela",
-            color = OxyColors.TextSecondary,
+            color = tokens.textSecondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
         )
@@ -262,27 +373,30 @@ private fun ControlsCard(
         ) {
             Button(
                 onClick = onTestFreeformSettings,
-                colors = ButtonDefaults.buttonColors(containerColor = OxyColors.AccentCyan),
+                colors = ButtonDefaults.buttonColors(containerColor = tokens.accentCyan),
             ) {
                 Text("Abrir Configs Flutuante", color = Color(0xFF04131D), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
             OutlinedButton(onClick = onTestSideBySide) {
-                Text("Lado a Lado (2 janelas)", color = OxyColors.TextPrimary, fontSize = 12.sp)
+                Text("Lado a Lado (2 janelas)", color = tokens.textPrimary, fontSize = 12.sp)
             }
             OutlinedButton(onClick = onOpenStartMenu) {
-                Text("Abrir Menu Iniciar", color = OxyColors.AccentCyan, fontSize = 12.sp)
+                Text("Abrir Menu Iniciar", color = tokens.accentCyan, fontSize = 12.sp)
             }
         }
     }
 }
 
 @Composable
-private fun TelemetryPreviewCard(t: HardwareTelemetry) {
+private fun TelemetryPreviewCard() {
+    val tokens = LocalOxyTokens.current
+    val t by TelemetryCollector.telemetry.collectAsState()
+
     DashboardCard(title = "Telemetria Real do Hardware", icon = Icons.Rounded.Memory) {
         if (!t.shizukuConnected) {
             Text(
-                text = "Shizuku desconectado: exibindo apenas RAM/Bateria básicos. Inicie o Shizuku para leitura real de FPS, CPU MHz, GPU Adreno e térmicos em UID 2000.",
-                color = OxyColors.AccentAmber,
+                text = "Shizuku desconectado: exibindo apenas RAM/Bateria locais. Inicie o Shizuku para leitura real de FPS, CPU MHz, GPU Adreno e térmicos em UID 2000.",
+                color = tokens.accentAmber,
                 fontSize = 12.sp,
             )
         }
@@ -295,21 +409,21 @@ private fun TelemetryPreviewCard(t: HardwareTelemetry) {
                 label = "FPS / Tela",
                 value = if (t.fps >= 0) "${t.fps.toInt()} fps" else "—",
                 sub = if (t.displayRefreshHz > 0) "${t.displayRefreshHz} Hz" else "",
-                color = OxyColors.AccentGreen,
+                color = tokens.accentGreen,
                 modifier = Modifier.weight(1f),
             )
             StatTile(
                 label = "CPU SD8G3",
                 value = if (t.cpuPercent >= 0) "${t.cpuPercent.toInt()}%" else "—",
                 sub = if (t.cpuPeakMhz > 0) "Pico ${t.cpuPeakMhz} MHz" else "",
-                color = OxyColors.AccentCyan,
+                color = tokens.accentCyan,
                 modifier = Modifier.weight(1f),
             )
             StatTile(
                 label = t.gpuModel,
                 value = if (t.gpuPercent >= 0) "${t.gpuPercent.toInt()}%" else "—",
                 sub = if (t.gpuTempC > 0) "${t.gpuTempC.toInt()}°C • Clock SELinux" else "Clock SELinux",
-                color = OxyColors.AccentRed,
+                color = tokens.accentRed,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -322,21 +436,21 @@ private fun TelemetryPreviewCard(t: HardwareTelemetry) {
                 label = "Memória RAM",
                 value = if (t.ramTotalMb > 0) String.format(Locale.US, "%.1f GB", t.ramUsedMb / 1024.0) else "—",
                 sub = if (t.ramTotalMb > 0) String.format(Locale.US, "de %.1f GB", t.ramTotalMb / 1024.0) else "",
-                color = OxyColors.TextPrimary,
+                color = tokens.textPrimary,
                 modifier = Modifier.weight(1f),
             )
             StatTile(
                 label = "Temp CPU / Bat",
                 value = if (t.cpuTempC > 0) String.format(Locale.US, "%.1f°C", t.cpuTempC) else "—",
                 sub = if (t.batteryTempC > 0) String.format(Locale.US, "Bat %.1f°C", t.batteryTempC) else "",
-                color = OxyColors.AccentAmber,
+                color = tokens.accentAmber,
                 modifier = Modifier.weight(1f),
             )
             StatTile(
                 label = "Bateria / Energia",
                 value = if (t.batteryLevel >= 0) "${t.batteryLevel}%" else "—",
                 sub = if (t.powerWatts >= 0) String.format(Locale.US, "%.1f W %s", t.powerWatts, if (t.isCharging) "(carga)" else "") else "",
-                color = OxyColors.AccentGreen,
+                color = tokens.accentGreen,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -344,7 +458,7 @@ private fun TelemetryPreviewCard(t: HardwareTelemetry) {
         if (t.cpuClusters.isNotEmpty()) {
             Text(
                 text = t.cpuClusters.joinToString("  •  ") { "${it.policy}: ${it.curMhz}/${it.maxMhz} MHz" },
-                color = OxyColors.TextSecondary,
+                color = tokens.textSecondary,
                 fontSize = 11.sp,
             )
         }
@@ -416,13 +530,13 @@ private fun PermissionsCard(
 
 @Composable
 private fun DeviceAuditSummaryCard() {
+    val tokens = LocalOxyTokens.current
     DashboardCard(title = "Capacidades Auditadas — OnePlus Pad 2", icon = Icons.Rounded.CheckCircle) {
         val items = listOf(
-            "Sistema: Android 17 (SDK 37) • OxygenOS OPD2403 • SM8650 (SD 8 Gen 3)",
-            "Tela: 3000×2120 (paisagem) • 30 / 48 / 50 / 60 / 90 / 120 / 144 Hz",
-            "Janelas: Freeform (--windowingMode 5) e redimensionamento (am task resize) validados",
-            "Telemetria UID 2000: cpufreq, /proc/stat, gpubusy, thermal_zone*, timestats FPS e battery",
-            "Limitação SELinux real: clock GPU (kgsl-3d0/gpuclk) e power_supply/battery bloqueados",
+            "Motor Binder direto (IActivityTaskManager) + PersistentShell UID 2000",
+            "Tela: 3000×2120 (paisagem) • 30–144 Hz • CrossWindowBlur nativo ativo",
+            "Janelas: Freeform (--windowingMode 5) e resizeTask/removeTask validados",
+            "Telemetria: cpufreq, /proc/stat, gpubusy, thermal_zone*, timestats FPS",
         )
         for (line in items) {
             Row(
@@ -434,9 +548,9 @@ private fun DeviceAuditSummaryCard() {
                         .padding(top = 6.dp)
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(OxyColors.AccentCyan),
+                        .background(tokens.accentCyan),
                 )
-                Text(text = line, color = OxyColors.TextSecondary, fontSize = 12.sp)
+                Text(text = line, color = tokens.textSecondary, fontSize = 12.sp)
             }
         }
     }
@@ -446,14 +560,14 @@ private fun DeviceAuditSummaryCard() {
 private fun DashboardCard(
     title: String,
     icon: ImageVector,
+    accent: Color? = null,
     content: @Composable () -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(OxyColors.SurfaceCard)
-            .border(1.dp, OxyColors.GlassBorder, RoundedCornerShape(18.dp))
+            .liquidGlassSurface(RoundedCornerShape(22.dp), activeAccent = accent)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -461,10 +575,10 @@ private fun DashboardCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(icon, null, tint = OxyColors.AccentCyan, modifier = Modifier.size(18.dp))
+            Icon(icon, null, tint = accent ?: tokens.accentCyan, modifier = Modifier.size(18.dp))
             Text(
                 text = title,
-                color = OxyColors.TextPrimary,
+                color = tokens.textPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -481,6 +595,7 @@ private fun ModeSwitchRow(
     icon: ImageVector,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -493,10 +608,10 @@ private fun ModeSwitchRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(icon, null, tint = OxyColors.AccentCyan, modifier = Modifier.size(20.dp))
+            Icon(icon, null, tint = tokens.accentCyan, modifier = Modifier.size(20.dp))
             Column {
-                Text(title, color = OxyColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text(subtitle, color = OxyColors.TextSecondary, fontSize = 11.sp)
+                Text(title, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(subtitle, color = tokens.textSecondary, fontSize = 11.sp)
             }
         }
         Switch(
@@ -504,7 +619,7 @@ private fun ModeSwitchRow(
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color(0xFF04131D),
-                checkedTrackColor = OxyColors.AccentCyan,
+                checkedTrackColor = tokens.accentCyan,
             ),
         )
     }
@@ -518,11 +633,11 @@ private fun PermissionRow(
     actionLabel: String,
     onAction: () -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(OxyColors.SurfaceElevated)
+            .liquidGlassSurface(RoundedCornerShape(14.dp), elevated = true)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -535,21 +650,21 @@ private fun PermissionRow(
             Icon(
                 imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
                 contentDescription = null,
-                tint = if (granted) OxyColors.AccentGreen else OxyColors.AccentAmber,
+                tint = if (granted) tokens.accentGreen else tokens.accentAmber,
                 modifier = Modifier.size(18.dp),
             )
             Column {
-                Text(title, color = OxyColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(title, color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text(
                     text = status,
-                    color = if (granted) OxyColors.AccentGreen else OxyColors.AccentAmber,
+                    color = if (granted) tokens.accentGreen else tokens.accentAmber,
                     fontSize = 11.sp,
                 )
             }
         }
         if (!granted) {
             OutlinedButton(onClick = onAction) {
-                Text(actionLabel, color = OxyColors.AccentCyan, fontSize = 11.sp)
+                Text(actionLabel, color = tokens.accentCyan, fontSize = 11.sp)
             }
         }
     }
@@ -563,17 +678,17 @@ private fun StatTile(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = LocalOxyTokens.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(OxyColors.SurfaceElevated)
+            .liquidGlassSurface(RoundedCornerShape(14.dp), elevated = true)
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(label, color = OxyColors.TextSecondary, fontSize = 10.sp)
+        Text(label, color = tokens.textSecondary, fontSize = 10.sp)
         Text(value, color = color, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         if (sub.isNotBlank()) {
-            Text(sub, color = OxyColors.TextSecondary, fontSize = 10.sp)
+            Text(sub, color = tokens.textSecondary, fontSize = 10.sp)
         }
     }
 }

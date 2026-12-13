@@ -3,7 +3,6 @@ package dev.dfd.oxydesk.desktop
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,8 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,9 +25,9 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.Wifi
@@ -52,16 +49,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.dfd.oxydesk.core.state.OxyDeskState
-import dev.dfd.oxydesk.core.telemetry.TelemetryCollector
+import dev.dfd.oxydesk.core.telemetry.BatteryBadgeState
 import dev.dfd.oxydesk.core.windowing.InstalledApp
 import dev.dfd.oxydesk.core.windowing.RunningWindow
 import dev.dfd.oxydesk.core.windowing.WindowPreset
-import dev.dfd.oxydesk.ui.theme.OxyColors
+import dev.dfd.oxydesk.ui.theme.LocalOxyTokens
+import dev.dfd.oxydesk.ui.theme.liquidGlassSurface
+import dev.dfd.oxydesk.ui.theme.mouseHoverGlass
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -75,52 +75,45 @@ fun TaskbarUi(
     onSnapWindow: (RunningWindow, WindowPreset) -> Unit,
     onCloseWindow: (RunningWindow) -> Unit,
     onToggleGamePanel: () -> Unit,
+    onOpenSettings: () -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
     onRecents: () -> Unit,
     onExitDesktop: () -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     val isStartOpen by OxyDeskState.isStartMenuOpen.collectAsState()
     val installedApps by OxyDeskState.installedApps.collectAsState()
     val pinnedPkgs by OxyDeskState.pinnedPackages.collectAsState()
     val openWindows by OxyDeskState.openWindows.collectAsState()
-    val telemetry by TelemetryCollector.telemetry.collectAsState()
 
     val appsByPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
     val pinnedApps = remember(pinnedPkgs, appsByPkg) { pinnedPkgs.mapNotNull { appsByPkg[it] } }
-
-    var nowText by remember { mutableStateOf(formatClock()) }
-    var dateText by remember { mutableStateOf(formatDate()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowText = formatClock()
-            dateText = formatDate()
-            delay(15_000L)
-        }
-    }
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val dockWidthDp = (screenWidthDp * 0.84f).dp.coerceIn(560.dp, 1180.dp)
 
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(OxyColors.GlassDark)
-            .border(1.dp, OxyColors.GlassBorder, RoundedCornerShape(16.dp))
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.CenterStart,
+            .width(dockWidthDp)
+            .height(60.dp)
+            .liquidGlassSurface(RoundedCornerShape(24.dp), elevated = true)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Botão Iniciar
+            // Botão Iniciar cápsula
             Row(
                 modifier = Modifier
                     .height(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (isStartOpen) OxyColors.AccentCyan else OxyColors.AccentRed.copy(alpha = 0.9f))
+                    .mouseHoverGlass(RoundedCornerShape(16.dp))
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(16.dp),
+                        activeAccent = if (isStartOpen) tokens.accentCyan else tokens.accentRed,
+                    )
                     .clickable(onClick = onToggleStartMenu)
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -129,66 +122,54 @@ fun TaskbarUi(
                 Icon(
                     imageVector = Icons.Rounded.Apps,
                     contentDescription = "Menu Iniciar",
-                    tint = if (isStartOpen) Color(0xFF06131D) else Color.White,
+                    tint = Color.White,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
                     text = "Iniciar",
-                    color = if (isStartOpen) Color(0xFF06131D) else Color.White,
-                    fontSize = 13.sp,
+                    color = Color.White,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
 
-            // Controles rápidos de navegação
+            // Navegação compacta
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar", tint = OxyColors.TextSecondary, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar", tint = tokens.textSecondary, modifier = Modifier.size(17.dp))
                 }
-                IconButton(onClick = onHome, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.Home, "Início", tint = OxyColors.TextSecondary, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onHome, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Home, "Área de Trabalho", tint = tokens.textSecondary, modifier = Modifier.size(17.dp))
                 }
-                IconButton(onClick = onRecents, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.ViewCarousel, "Recentes", tint = OxyColors.TextSecondary, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onRecents, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.ViewCarousel, "Recentes", tint = tokens.textSecondary, modifier = Modifier.size(17.dp))
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(26.dp)
-                    .background(OxyColors.GlassBorder),
-            )
+            GlassDivider()
 
-            // Apps fixados + Janelas abertas
+            // Apps fixados + Janelas abertas (ocupa exatamente o espaço livre sem esmagar o tray)
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
                     .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 for (app in pinnedApps) {
-                    val isOpen = openWindows.any { it.packageName == app.packageName }
+                    val isRunning = openWindows.any { it.packageName == app.packageName }
                     TaskbarPinnedButton(
                         app = app,
-                        isRunning = isOpen,
+                        isRunning = isRunning,
                         onClick = { onLaunchPinned(app) },
                     )
                 }
 
                 if (openWindows.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .width(1.dp)
-                            .height(22.dp)
-                            .background(OxyColors.GlassBorder),
-                    )
+                    GlassDivider()
                 }
 
                 for (window in openWindows) {
@@ -201,86 +182,125 @@ fun TaskbarUi(
                 }
             }
 
-            // System Tray + Gamer + Sair
+            GlassDivider()
+
+            // System Tray + Gamer + Configs + Sair
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(OxyColors.SurfaceElevated)
-                        .border(1.dp, OxyColors.GlassBorder, RoundedCornerShape(10.dp))
+                        .height(34.dp)
+                        .mouseHoverGlass(RoundedCornerShape(14.dp))
+                        .liquidGlassSurface(RoundedCornerShape(14.dp))
                         .clickable(onClick = onToggleGamePanel)
                         .padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SportsEsports,
-                            contentDescription = "Painel Gamer",
-                            tint = OxyColors.AccentCyan,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "Gamer",
-                            color = OxyColors.TextPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
+                    Icon(Icons.Rounded.SportsEsports, "Painel Gamer", tint = tokens.accentCyan, modifier = Modifier.size(16.dp))
+                    Text("Gamer", color = tokens.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
 
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0x331E293B))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .height(38.dp)
+                        .liquidGlassSurface(RoundedCornerShape(14.dp))
+                        .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(Icons.Rounded.DesktopWindows, null, tint = OxyColors.AccentGreen, modifier = Modifier.size(14.dp))
-                    Icon(Icons.Rounded.Wifi, null, tint = OxyColors.TextSecondary, modifier = Modifier.size(14.dp))
-                    if (telemetry.batteryLevel >= 0) {
-                        Icon(
-                            imageVector = if (telemetry.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
-                            contentDescription = "Bateria",
-                            tint = if (telemetry.batteryLevel <= 20) OxyColors.AccentAmber else OxyColors.AccentGreen,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = "${telemetry.batteryLevel}%",
-                            color = OxyColors.TextPrimary,
-                            fontSize = 11.sp,
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(nowText, color = OxyColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Text(dateText, color = OxyColors.TextSecondary, fontSize = 9.sp)
-                    }
+                    Icon(Icons.Rounded.Wifi, null, tint = tokens.textSecondary, modifier = Modifier.size(14.dp))
+                    TaskbarBatteryLeaf()
+                    TaskbarClockLeaf()
                 }
 
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0x33E11D48))
+                        .mouseHoverGlass(RoundedCornerShape(12.dp))
+                        .liquidGlassSurface(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenSettings),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Settings, "Configurações do OxyDesk", tint = tokens.textSecondary, modifier = Modifier.size(16.dp))
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .mouseHoverGlass(RoundedCornerShape(12.dp))
+                        .liquidGlassSurface(RoundedCornerShape(12.dp), activeAccent = tokens.accentRed)
                         .clickable(onClick = onExitDesktop),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PowerSettingsNew,
-                        contentDescription = "Sair do Modo Desktop",
-                        tint = Color(0xFFFDA4AF),
-                        modifier = Modifier.size(17.dp),
-                    )
+                    Icon(Icons.Rounded.PowerSettingsNew, "Ocultar Barra", tint = Color.White, modifier = Modifier.size(16.dp))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GlassDivider() {
+    val tokens = LocalOxyTokens.current
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(24.dp)
+            .background(tokens.specularMid),
+    )
+}
+
+/**
+ * Composable folha isolado para o relógio: evita recompor a Taskbar inteira.
+ */
+@Composable
+private fun TaskbarClockLeaf() {
+    val tokens = LocalOxyTokens.current
+    var nowText by remember { mutableStateOf(formatClock()) }
+    var dateText by remember { mutableStateOf(formatDate()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowText = formatClock()
+            dateText = formatDate()
+            delay(15_000L)
+        }
+    }
+
+    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
+        Text(nowText, color = tokens.textPrimary, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text(dateText, color = tokens.textSecondary, fontSize = 9.sp, lineHeight = 10.sp)
+    }
+}
+
+/**
+ * Composable folha isolado para bateria passiva (zero polling).
+ */
+@Composable
+private fun TaskbarBatteryLeaf() {
+    val tokens = LocalOxyTokens.current
+    val badge by BatteryBadgeState.badge.collectAsState()
+    if (badge.level < 0) return
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = if (badge.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+            contentDescription = "Bateria",
+            tint = if (badge.level <= 20) tokens.accentAmber else tokens.accentGreen,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = "${badge.level}%",
+            color = tokens.textPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 
@@ -290,11 +310,15 @@ private fun TaskbarPinnedButton(
     isRunning: Boolean,
     onClick: () -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     Column(
         modifier = Modifier
             .size(width = 40.dp, height = 40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (isRunning) Color(0x2838BDF8) else Color(0x18FFFFFF))
+            .mouseHoverGlass(RoundedCornerShape(13.dp))
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(13.dp),
+                activeAccent = if (isRunning) tokens.accentCyan else null,
+            )
             .clickable(onClick = onClick)
             .padding(vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -306,7 +330,7 @@ private fun TaskbarPinnedButton(
             modifier = Modifier
                 .size(width = if (isRunning) 12.dp else 4.dp, height = 2.5.dp)
                 .clip(CircleShape)
-                .background(if (isRunning) OxyColors.AccentCyan else Color.Transparent),
+                .background(if (isRunning) tokens.accentCyan else Color.Transparent),
         )
     }
 }
@@ -318,19 +342,18 @@ private fun TaskbarWindowChip(
     onSnap: (WindowPreset) -> Unit,
     onClose: () -> Unit,
 ) {
+    val tokens = LocalOxyTokens.current
     var menuExpanded by remember { mutableStateOf(false) }
 
     Box {
         Row(
             modifier = Modifier
-                .height(36.dp)
-                .widthIn(min = 96.dp, max = 165.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (window.visible) Color(0x3038BDF8) else Color(0x1EFFFFFF))
-                .border(
-                    width = 1.dp,
-                    color = if (window.visible) OxyColors.AccentCyan.copy(alpha = 0.55f) else OxyColors.GlassBorder,
-                    shape = RoundedCornerShape(10.dp),
+                .height(38.dp)
+                .widthIn(min = 96.dp, max = 160.dp)
+                .mouseHoverGlass(RoundedCornerShape(14.dp))
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(14.dp),
+                    activeAccent = if (window.visible) tokens.accentCyan else null,
                 )
                 .clickable { menuExpanded = true }
                 .padding(horizontal = 8.dp),
@@ -341,7 +364,7 @@ private fun TaskbarWindowChip(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = window.label,
-                    color = OxyColors.TextPrimary,
+                    color = tokens.textPrimary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -349,7 +372,7 @@ private fun TaskbarWindowChip(
                 )
                 Text(
                     text = if (window.isFreeform) "Livre" else "Tela cheia",
-                    color = if (window.isFreeform) OxyColors.AccentCyan else OxyColors.TextSecondary,
+                    color = if (window.isFreeform) tokens.accentCyan else tokens.textSecondary,
                     fontSize = 9.sp,
                     maxLines = 1,
                 )
@@ -359,28 +382,28 @@ private fun TaskbarWindowChip(
         DropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
-            containerColor = OxyColors.SurfaceElevated,
+            containerColor = tokens.glassElevatedBottom,
         ) {
             DropdownMenuItem(
-                text = { Text("Trazer para frente", color = OxyColors.TextPrimary) },
+                text = { Text("Trazer para frente", color = tokens.textPrimary) },
                 onClick = {
                     menuExpanded = false
                     onFocus()
                 },
             )
-            HorizontalDivider(color = OxyColors.GlassBorder)
+            HorizontalDivider(color = tokens.specularMid)
             for (preset in WindowPreset.entries) {
                 DropdownMenuItem(
-                    text = { Text("Ajustar: ${preset.labelPtBr}", color = OxyColors.TextPrimary) },
+                    text = { Text("Ajustar: ${preset.labelPtBr}", color = tokens.textPrimary) },
                     onClick = {
                         menuExpanded = false
                         onSnap(preset)
                     },
                 )
             }
-            HorizontalDivider(color = OxyColors.GlassBorder)
+            HorizontalDivider(color = tokens.specularMid)
             DropdownMenuItem(
-                text = { Text("Fechar aplicativo", color = Color(0xFFFDA4AF)) },
+                text = { Text("Fechar janela", color = Color(0xFFFDA4AF)) },
                 leadingIcon = { Icon(Icons.Rounded.Close, null, tint = Color(0xFFFDA4AF)) },
                 onClick = {
                     menuExpanded = false
@@ -393,25 +416,26 @@ private fun TaskbarWindowChip(
 
 @Composable
 fun AppBitmapIcon(bitmap: Bitmap?, label: String, sizeDp: Int) {
+    val tokens = LocalOxyTokens.current
     if (bitmap != null) {
         Image(
             bitmap = bitmap.asImageBitmap(),
             contentDescription = label,
             modifier = Modifier
                 .size(sizeDp.dp)
-                .clip(RoundedCornerShape(6.dp)),
+                .clip(RoundedCornerShape(8.dp)),
         )
     } else {
         Box(
             modifier = Modifier
                 .size(sizeDp.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(OxyColors.SurfaceElevated),
+                .clip(RoundedCornerShape(8.dp))
+                .background(tokens.glassElevatedTop),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = label.take(1).uppercase(),
-                color = OxyColors.AccentCyan,
+                color = tokens.accentCyan,
                 fontSize = (sizeDp * 0.45f).sp,
                 fontWeight = FontWeight.Bold,
             )

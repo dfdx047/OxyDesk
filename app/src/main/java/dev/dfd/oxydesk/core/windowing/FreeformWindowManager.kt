@@ -10,6 +10,8 @@ import android.util.Log
 import dev.dfd.oxydesk.core.shizuku.ShizukuManager
 import dev.dfd.oxydesk.core.shizuku.ShizukuStatus
 import dev.dfd.oxydesk.core.state.OxyDeskState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 object FreeformWindowManager {
@@ -21,48 +23,48 @@ object FreeformWindowManager {
         context: Context,
         app: InstalledApp,
         preset: WindowPreset = OxyDeskState.preferredPreset.value,
-    ): Boolean {
+    ): Boolean = withContext(Dispatchers.IO) {
         val bounds = WindowBoundsCalculator.calculateBounds(context, preset)
         val hasShizuku = ShizukuManager.status.value == ShizukuStatus.CONNECTED
         val success = if (hasShizuku) {
             val ok = ShizukuManager.launchFreeform(app.componentName, bounds)
             if (ok) {
                 OxyDeskState.setStatusMessage("${app.label} aberto em ${preset.labelPtBr}")
+                true
             } else {
                 launchWithActivityOptions(context, app, bounds)
             }
-            ok
         } else {
             launchWithActivityOptions(context, app, bounds)
         }
         refreshRunningWindows(context)
-        return success
+        success
     }
 
     suspend fun launchPackageFreeform(
         context: Context,
         packageName: String,
         preset: WindowPreset = WindowPreset.FLUTUANTE_CENTRAL,
-    ): Boolean {
+    ): Boolean = withContext(Dispatchers.IO) {
         val app = OxyDeskState.installedApps.value.firstOrNull { it.packageName == packageName }
         if (app != null) {
-            return launchApp(context, app, preset)
+            return@withContext launchApp(context, app, preset)
         }
         val bounds = WindowBoundsCalculator.calculateBounds(context, preset)
         if (ShizukuManager.status.value == ShizukuStatus.CONNECTED) {
             val ok = ShizukuManager.launchFreeform(packageName, bounds)
             refreshRunningWindows(context)
-            return ok
+            return@withContext ok
         }
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return@withContext false
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-        return runCatching {
+        runCatching {
             context.startActivity(launchIntent, buildFreeformOptions(bounds).toBundle())
             true
         }.getOrDefault(false)
     }
 
-    suspend fun snapTask(context: Context, taskId: Int, preset: WindowPreset): Boolean {
+    suspend fun snapTask(context: Context, taskId: Int, preset: WindowPreset): Boolean = withContext(Dispatchers.IO) {
         val bounds = WindowBoundsCalculator.calculateBounds(context, preset)
         val ok = ShizukuManager.resizeTask(taskId, bounds)
         if (ok) {
@@ -71,27 +73,53 @@ object FreeformWindowManager {
         } else {
             OxyDeskState.setStatusMessage("Conecte o Shizuku para redimensionar janelas")
         }
-        return ok
+        ok
     }
 
-    suspend fun focusWindow(context: Context, window: RunningWindow) {
+    suspend fun arrangeWindowsSideBySide(context: Context): Boolean = withContext(Dispatchers.IO) {
+        refreshRunningWindows(context)
+        val windows = OxyDeskState.openWindows.value
+        if (windows.isEmpty()) {
+            OxyDeskState.setStatusMessage("Nenhuma janela aberta para organizar")
+            return@withContext false
+        }
+        val leftBounds = WindowBoundsCalculator.calculateBounds(context, WindowPreset.METADE_ESQUERDA)
+        val rightBounds = WindowBoundsCalculator.calculateBounds(context, WindowPreset.METADE_DIREITA)
+        val w1 = windows.getOrNull(0)
+        val w2 = windows.getOrNull(1)
+        if (w1 != null) {
+            ShizukuManager.resizeTask(w1.taskId, leftBounds)
+            ShizukuManager.focusTask(w1.taskId, w1.componentName)
+        }
+        if (w2 != null) {
+            ShizukuManager.resizeTask(w2.taskId, rightBounds)
+            ShizukuManager.focusTask(w2.taskId, w2.componentName)
+        }
+        OxyDeskState.setStatusMessage("Janelas organizadas lado a lado")
+        refreshRunningWindows(context)
+        true
+    }
+
+    suspend fun focusWindow(context: Context, window: RunningWindow) = withContext(Dispatchers.IO) {
         if (ShizukuManager.status.value == ShizukuStatus.CONNECTED) {
             ShizukuManager.focusTask(window.taskId, window.componentName)
             refreshRunningWindows(context)
         } else {
-            val intent = context.packageManager.getLaunchIntentForPackage(window.packageName) ?: return
+            val intent = context.packageManager.getLaunchIntentForPackage(window.packageName) ?: return@withContext
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(intent) }
         }
     }
 
-    suspend fun closeWindow(context: Context, window: RunningWindow) {
+    suspend fun closeWindow(context: Context, window: RunningWindow) = withContext(Dispatchers.IO) {
         if (ShizukuManager.status.value == ShizukuStatus.CONNECTED) {
-            ShizukuManager.closePackage(window.packageName)
-            OxyDeskState.setStatusMessage("${window.label} encerrado")
+            val ok = ShizukuManager.removeTask(window.taskId)
+            OxyDeskState.setStatusMessage(
+                if (ok) "${window.label} fechado" else "Não foi possível fechar ${window.label}",
+            )
             refreshRunningWindows(context)
         } else {
-            OxyDeskState.setStatusMessage("Conecte o Shizuku para encerrar aplicativos")
+            OxyDeskState.setStatusMessage("Conecte o Shizuku para fechar janelas")
         }
     }
 
