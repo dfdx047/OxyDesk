@@ -29,7 +29,6 @@ object OxyDeskState {
     private const val KEY_HUD_LAYOUT = "hud_layout_style"
     private const val KEY_TASKBAR_AUTOHIDE = "taskbar_auto_hide"
     private const val KEY_TASKBAR_CONFIG = "taskbar_config_json"
-    private const val KEY_FLOATING_TITLE_BAR = "floating_title_bar_enabled"
     private const val KEY_GAME_PROFILES = "game_profiles_json"
 
     private var prefs: SharedPreferences? = null
@@ -46,11 +45,11 @@ object OxyDeskState {
     private val _isFullscreenAppActive = MutableStateFlow(false)
     val isFullscreenAppActive: StateFlow<Boolean> = _isFullscreenAppActive.asStateFlow()
 
+    private val _isAutoHiddenByFullscreen = MutableStateFlow(false)
+    val isAutoHiddenByFullscreen: StateFlow<Boolean> = _isAutoHiddenByFullscreen.asStateFlow()
+
     private val _taskbarConfig = MutableStateFlow(TaskbarConfig())
     val taskbarConfig: StateFlow<TaskbarConfig> = _taskbarConfig.asStateFlow()
-
-    private val _isFloatingTitleBarEnabled = MutableStateFlow(true)
-    val isFloatingTitleBarEnabled: StateFlow<Boolean> = _isFloatingTitleBarEnabled.asStateFlow()
 
     private val _isStartMenuOpen = MutableStateFlow(false)
     val isStartMenuOpen: StateFlow<Boolean> = _isStartMenuOpen.asStateFlow()
@@ -141,16 +140,13 @@ object OxyDeskState {
         }.getOrDefault(OxyVisualTheme.LIQUID_GLASS)
 
         val savedHudLayout = p.getString(KEY_HUD_LAYOUT, null)
-        _hudLayoutStyle.value = runCatching {
-            if (savedHudLayout != null) HudLayoutStyle.valueOf(savedHudLayout) else HudLayoutStyle.BAR_COMPACT
-        }.getOrDefault(HudLayoutStyle.BAR_COMPACT)
+        _hudLayoutStyle.value = parseHudLayoutStyle(savedHudLayout)
 
         _isGameHubEnabled.value = p.getBoolean(KEY_GAME_HUB, false)
         _isTelemetryHudVisible.value = p.getBoolean(KEY_HUD, false)
         _isTelemetryHudLocked.value = p.getBoolean(KEY_HUD_LOCKED, false)
         _isTaskbarAutoHideEnabled.value = p.getBoolean(KEY_TASKBAR_AUTOHIDE, false)
         _taskbarConfig.value = decodeTaskbarConfig(p.getString(KEY_TASKBAR_CONFIG, null))
-        _isFloatingTitleBarEnabled.value = p.getBoolean(KEY_FLOATING_TITLE_BAR, true)
         _gameProfiles.value = decodeGameProfiles(p.getString(KEY_GAME_PROFILES, null))
     }
 
@@ -209,17 +205,17 @@ object OxyDeskState {
 
     fun setFullscreenAppActive(active: Boolean) {
         _isFullscreenAppActive.value = active
+        _isAutoHiddenByFullscreen.value = active && _taskbarConfig.value.autoHideInFullscreen
+        if (!active) {
+            _isTaskbarRevealedFromAutoHide.value = false
+        }
     }
 
     fun updateTaskbarConfig(transform: (TaskbarConfig) -> TaskbarConfig) {
         val next = transform(_taskbarConfig.value)
         _taskbarConfig.value = next
+        _isAutoHiddenByFullscreen.value = if (next.autoHideInFullscreen) _isFullscreenAppActive.value else false
         prefs?.edit()?.putString(KEY_TASKBAR_CONFIG, encodeTaskbarConfig(next))?.apply()
-    }
-
-    fun setFloatingTitleBarEnabled(enabled: Boolean) {
-        _isFloatingTitleBarEnabled.value = enabled
-        prefs?.edit()?.putBoolean(KEY_FLOATING_TITLE_BAR, enabled)?.apply()
     }
 
     fun setStartMenuOpen(open: Boolean) {
@@ -412,6 +408,8 @@ object OxyDeskState {
         put("showBattery", cfg.showBattery)
         put("showWifi", cfg.showWifi)
         put("showMiniTelemetry", cfg.showMiniTelemetry)
+        put("autoHideInFullscreen", cfg.autoHideInFullscreen)
+        put("launchAppsInFullscreen", cfg.launchAppsInFullscreen)
     }.toString()
 
     private fun decodeTaskbarConfig(raw: String?): TaskbarConfig {
@@ -432,8 +430,16 @@ object OxyDeskState {
                 showBattery = obj.optBoolean("showBattery", true),
                 showWifi = obj.optBoolean("showWifi", true),
                 showMiniTelemetry = obj.optBoolean("showMiniTelemetry", false),
+                autoHideInFullscreen = obj.optBoolean("autoHideInFullscreen", false),
+                launchAppsInFullscreen = obj.optBoolean("launchAppsInFullscreen", false),
             )
         }.getOrDefault(TaskbarConfig())
+    }
+
+    private fun parseHudLayoutStyle(raw: String?): HudLayoutStyle {
+        if (raw.isNullOrBlank()) return HudLayoutStyle.BAR_COMPACT
+        if (raw == "CARD") return HudLayoutStyle.CARD_COMPACT
+        return runCatching { HudLayoutStyle.valueOf(raw) }.getOrDefault(HudLayoutStyle.BAR_COMPACT)
     }
 
     private fun decodeGameProfiles(raw: String?): Map<String, GameProfile> {
@@ -445,9 +451,7 @@ object OxyDeskState {
                 val obj = arr.getJSONObject(i)
                 val pkg = obj.optString("packageName")
                 if (pkg.isBlank()) continue
-                val layout = runCatching {
-                    HudLayoutStyle.valueOf(obj.optString("hudLayout", HudLayoutStyle.BAR_COMPACT.name))
-                }.getOrDefault(HudLayoutStyle.BAR_COMPACT)
+                val layout = parseHudLayoutStyle(obj.optString("hudLayout", HudLayoutStyle.BAR_COMPACT.name))
                 result[pkg] = GameProfile(
                     packageName = pkg,
                     refreshRateHz = obj.optInt("refreshRateHz", 0),

@@ -1,14 +1,11 @@
 # OxyDesk — Progresso do Projeto (OnePlus Pad 2)
 
-## Fase 1.5 (Otimização, Launcher Home Padrão e Liquid Glass — Concluída)
-- `PersistentShell` + Binder direto (`IActivityTaskManager`), `DesktopLauncherActivity` como Home, Liquid Glass e CPU reduzida (`< 0.9%`, 0 ANRs). APK: `APK/debug/OxyDesk-fase1.5-liquidglass-debug.apk`.
+## Fases 1.5, 2 e 2.1 (Concluídas)
+- `PersistentShell` + Binder direto (`IActivityTaskManager`), `DesktopLauncherActivity` como Home, Liquid Glass, atalhos globais (`Alt+Tab`, `Meta+Setas/D`), Central de Controle, `DisplayMonitor`, `GameProfileManager`, Menu Iniciar corrigido e Taskbar Fixa DeX personalizável. APKs em `APK/debug/`.
 
-## Fase 2 (Modo Desktop Completo Estilo Samsung DeX — Concluída)
-- Taskbar DeX inteligente, atalhos globais (`Alt+Tab`, `Meta+Setas/D`), Central de Controle Liquid Glass, `DisplayMonitor` externo e `GameProfileManager`. APK: `APK/debug/OxyDesk-fase2-dex-debug.apk`.
-
-## Fase 2.1 (Redesign de Janelas, Taskbar Fixa DeX e Correção do Menu Iniciar — Concluída)
-- **Menu Iniciar (`StartMenuUi.kt`):** Layout vertical limpo (`10.dp`), chips em `horizontalScroll` (`maxLines = 1, softWrap = false, Ellipsis`), dimensionamento dinâmico e `GridCells.Adaptive(96.dp)` — zero buraco vazio e zero quebra de linha.
-- **Área Útil Real & Auto-Hide Fullscreen (`WindowBoundsCalculator.getDesktopWorkArea`):** Janelas maximizadas/presets respeitam status bar, Taskbar (Fixa ou Flutuante) e respiro de `10.dp`; Taskbar recolhe automaticamente em apps fullscreen (validado no YouTube).
-- **Taskbar Personalizável (`TaskbarConfig` + Dashboard):** Estilo **Barra Fixa (DeX)** 100% largura com borda `1.dp` (padrão) vs **Dock Flutuante**, alinhamento Centralizado/Esquerda, densidade `44/52/60 dp` e switches individuais do tray + Mini-Telemetria em tempo real.
-- **Redesign de Janelas (`WindowTitleBarUi.kt`):** Auditoria UID 2000 confirmou `--windowingMode 100` indisponível para apps terceiros (`fullscreen` fallback), mantendo **Freeform AOSP** com barra de título Liquid Glass de `28.dp` sobre a janela em foco (oculta durante arraste para 0 lag).
-- **Validação Real (`OPD2403`, USB `35c710e6`):** `BUILD SUCCESSFUL`, **0 crashes**, `oxydesk_service` 3.4% CPU, `systemui` 3%, `50th frame 10 ms` (`GPU 2 ms`), screenshots `14`–`17` e APK em `APK/debug/OxyDesk-fase2.1-redesign-debug.apk`.
+## Fase 2.2 (Ajustes Finais de UX, Auto-Hide Opcional, HUD e Tela Cheia — Concluída)
+- **Remoção da Barra de Título Flutuante:** `WindowTitleBarUi.kt` e toda a lógica de acompanhamento removidos; janelas freeform usam apenas a moldura nativa original do sistema sem atraso no arraste.
+- **Auto-Hide Opcional + Retorno Automático:** Adicionado switch `"Ocultar Taskbar em tela cheia (Auto-Hide)"` (`TaskbarConfig.autoHideInFullscreen`, padrão `false`) no Dashboard e Central de Controle. Com `isAutoHiddenByFullscreen` separado e filtro de `event.className` em `OxyAccessibilityService`, a barra recolhe ao abrir apps fullscreen e **reaparece sozinha** ao retornar para o Desktop Home ou janela livre.
+- **3 Modos Coerentes de HUD (`TelemetryHudUi.kt`):** **Barra Fina** (1 linha discreta: `FPS • CPU% • GPU% • Temp`), **Card Compacto** (2 linhas curtas enxutas) e **Card Completo** (métricas expandidas com Hz, MHz, GPU, RAM e Bateria/W), atualizado no Dashboard, Painel Gamer e `GameProfile`.
+- **Abrir Apps em Tela Cheia:** Preferência `launchAppsInFullscreen` (Dashboard e Central de Controle) + preset `Tela Cheia` no Menu Iniciar via `ShizukuManager.launchFullscreen(..., --windowingMode 1)`.
+- **Validação Real (`OPD2403`, USB `35c710e6`):** `BUILD SUCCESSFUL in 9s`, **0 crashes**, `systemui` `2.7%` CPU, screenshots `18`–`24` e APK em `APK/debug/OxyDesk-fase2.2-ux-debug.apk`.

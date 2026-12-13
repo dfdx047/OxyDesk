@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dock
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.Settings
@@ -64,7 +65,8 @@ fun ControlCenterUi(
     onSelectDisplay: (Int) -> Unit,
     onToggleGameHub: (Boolean) -> Unit,
     onToggleHud: (Boolean) -> Unit,
-    onToggleAutoHide: (Boolean) -> Unit,
+    onToggleAutoHideInFullscreen: (Boolean) -> Unit,
+    onToggleLaunchFullscreen: (Boolean) -> Unit,
     onOpenOpenCanvas: () -> Unit,
     onOpenWirelessCast: () -> Unit,
     onOpenDashboard: () -> Unit,
@@ -86,7 +88,7 @@ fun ControlCenterUi(
     val selectedHz by OxyDeskState.selectedRefreshRateHz.collectAsState()
     val gameHubEnabled by OxyDeskState.isGameHubEnabled.collectAsState()
     val hudVisible by OxyDeskState.isTelemetryHudVisible.collectAsState()
-    val autoHideEnabled by OxyDeskState.isTaskbarAutoHideEnabled.collectAsState()
+    val tbConfig by OxyDeskState.taskbarConfig.collectAsState()
     val targetDisplayId by OxyDeskState.targetDisplayId.collectAsState()
     val displays by DisplayMonitor.displays.collectAsState()
 
@@ -257,7 +259,18 @@ fun ControlCenterUi(
         ) {
             CenterToggleRow("Modo Gamer (Puxador)", Icons.Rounded.SportsEsports, gameHubEnabled, onToggleGameHub)
             CenterToggleRow("HUD de Telemetria", Icons.Rounded.Speed, hudVisible, onToggleHud)
-            CenterToggleRow("Auto-Hide da Taskbar", Icons.Rounded.Dock, autoHideEnabled, onToggleAutoHide)
+            CenterToggleRow(
+                label = "Ocultar Taskbar em tela cheia",
+                icon = Icons.Rounded.Dock,
+                checked = tbConfig.autoHideInFullscreen,
+                onCheckedChange = onToggleAutoHideInFullscreen,
+            )
+            CenterToggleRow(
+                label = "Abrir apps em Tela Cheia",
+                icon = Icons.Rounded.Fullscreen,
+                checked = tbConfig.launchAppsInFullscreen,
+                onCheckedChange = onToggleLaunchFullscreen,
+            )
         }
 
         HorizontalDivider(color = tokens.specularMid)
@@ -328,7 +341,13 @@ private fun CenterToggleRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(icon, null, tint = tokens.accentCyan, modifier = Modifier.size(16.dp))
-            Text(label, color = tokens.textPrimary, fontSize = 12.sp)
+            Text(
+                text = label,
+                color = tokens.textPrimary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Switch(
             checked = checked,

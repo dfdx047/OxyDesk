@@ -72,7 +72,7 @@ import java.util.Locale
 
 @Composable
 fun DesktopHomeUi(
-    onLaunchApp: (InstalledApp, WindowPreset) -> Unit,
+    onLaunchApp: (InstalledApp, WindowPreset, Boolean) -> Unit,
     onArrangeWindows: () -> Unit,
     onOpenSettings: () -> Unit,
     onSwitchDefaultHome: () -> Unit,
@@ -161,7 +161,7 @@ fun DesktopHomeUi(
                 items(shortcutApps, key = { it.packageName }) { app ->
                     DesktopShortcutTile(
                         app = app,
-                        onLaunch = { preset -> onLaunchApp(app, preset) },
+                        onLaunch = { preset, allowOverride -> onLaunchApp(app, preset, allowOverride) },
                         onRemove = { onRemoveShortcut(app.packageName) },
                     )
                 }
@@ -262,7 +262,7 @@ private fun DesktopClockWidget() {
 @Composable
 private fun DesktopShortcutTile(
     app: InstalledApp,
-    onLaunch: (WindowPreset) -> Unit,
+    onLaunch: (WindowPreset, Boolean) -> Unit,
     onRemove: () -> Unit,
 ) {
     val tokens = LocalOxyTokens.current
@@ -275,7 +275,14 @@ private fun DesktopShortcutTile(
                 .mouseHoverGlass(RoundedCornerShape(18.dp))
                 .liquidGlassSurface(RoundedCornerShape(18.dp), elevated = false)
                 .combinedClickable(
-                    onClick = { onLaunch(OxyDeskState.preferredPreset.value) },
+                    onClick = {
+                        val targetPreset = if (OxyDeskState.taskbarConfig.value.launchAppsInFullscreen) {
+                            WindowPreset.TELA_CHEIA
+                        } else {
+                            OxyDeskState.preferredPreset.value
+                        }
+                        onLaunch(targetPreset, true)
+                    },
                     onLongClick = { menuOpen = true },
                 )
                 .pointerInput(Unit) {
@@ -322,7 +329,7 @@ private fun DesktopShortcutTile(
                     leadingIcon = { Icon(Icons.Rounded.Apps, null, tint = tokens.accentCyan) },
                     onClick = {
                         menuOpen = false
-                        onLaunch(preset)
+                        onLaunch(preset, false)
                     },
                 )
             }

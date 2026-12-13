@@ -43,10 +43,16 @@ fun TelemetryHudUi(
         }
     }
 
+    val (hPad, vPad, radius) = when (layoutStyle) {
+        HudLayoutStyle.BAR_COMPACT -> Triple(10.dp, 4.dp, 12.dp)
+        HudLayoutStyle.CARD_COMPACT -> Triple(10.dp, 6.dp, 14.dp)
+        HudLayoutStyle.CARD_FULL -> Triple(12.dp, 8.dp, 16.dp)
+    }
+
     Column(
         modifier = dragModifier
-            .liquidGlassSurface(RoundedCornerShape(16.dp), elevated = true)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .liquidGlassSurface(RoundedCornerShape(radius), elevated = true)
+            .padding(horizontal = hPad, vertical = vPad),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         TelemetryHudMetricsLeaf(layoutStyle)
@@ -62,6 +68,8 @@ private fun TelemetryShizukuHintLeaf(warnColor: Color) {
             text = "Shizuku offline — FPS/CPU/GPU requerem UID 2000",
             color = warnColor,
             fontSize = 9.sp,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -73,7 +81,8 @@ private fun TelemetryHudMetricsLeaf(style: HudLayoutStyle) {
 
     val fpsText = if (t.fps >= 0) "${t.fps.toInt()}" else "—"
     val hzText = if (t.displayRefreshHz > 0) "${t.displayRefreshHz}Hz" else ""
-    val cpuText = if (t.cpuPercent >= 0) {
+    val cpuPctText = if (t.cpuPercent >= 0) "${t.cpuPercent.toInt()}%" else "—"
+    val cpuFullText = if (t.cpuPercent >= 0) {
         val mhz = if (t.cpuPeakMhz > 0) " ${t.cpuPeakMhz}MHz" else ""
         "${t.cpuPercent.toInt()}%$mhz"
     } else {
@@ -93,42 +102,102 @@ private fun TelemetryHudMetricsLeaf(style: HudLayoutStyle) {
         "—"
     }
 
-    if (style == HudLayoutStyle.BAR_COMPACT) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            HudMetric("FPS", "$fpsText $hzText".trim(), tokens.accentGreen)
-            HudMetric("CPU", cpuText, tokens.accentCyan)
-            HudMetric("GPU", gpuText, tokens.accentRed)
-            HudMetric("RAM", ramText, tokens.textPrimary)
-            HudMetric("TEMP", tempText, tokens.accentAmber)
-            HudMetric("PWR", powerText, tokens.textSecondary)
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    when (style) {
+        // 1. Barra Fina: 1 única linha horizontal ultra-discreta (FPS • CPU% • GPU% • Temp)
+        HudLayoutStyle.BAR_COMPACT -> {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                HudMetric("FPS", "$fpsText $hzText".trim(), tokens.accentGreen)
-                HudMetric("CPU", cpuText, tokens.accentCyan)
-                HudMetric("GPU", "$gpuText (${t.gpuModel})", tokens.accentRed)
+                HudMetric("FPS", fpsText, tokens.accentGreen, fontSize = 10)
+                HudDot(tokens.textSecondary)
+                HudMetric("CPU", cpuPctText, tokens.accentCyan, fontSize = 10)
+                HudDot(tokens.textSecondary)
+                HudMetric("GPU", gpuText, tokens.accentRed, fontSize = 10)
+                HudDot(tokens.textSecondary)
+                HudMetric("T", tempText, tokens.accentAmber, fontSize = 10)
             }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HudMetric("RAM", ramText, tokens.textPrimary)
-                HudMetric("CPU/GPU T", tempText, tokens.accentAmber)
-                HudMetric("BAT", if (t.batteryLevel >= 0) "${t.batteryLevel}% $powerText" else powerText, tokens.accentGreen)
+        }
+
+        // 2. Card Compacto: bloco enxuto em 2 linhas curtas (FPS em destaque + Temp; CPU% • GPU%)
+        HudLayoutStyle.CARD_COMPACT -> {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "$fpsText FPS",
+                        color = tokens.accentGreen,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = tempText,
+                        color = tokens.accentAmber,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HudMetric("CPU", cpuPctText, tokens.accentCyan, fontSize = 10)
+                    HudDot(tokens.textSecondary)
+                    HudMetric("GPU", gpuText, tokens.accentRed, fontSize = 10)
+                }
+            }
+        }
+
+        // 3. Card Completo: visualização expandida detalhada (FPS/Hz, CPU+MHz, GPU+modelo, RAM, Temp, Bat+W)
+        HudLayoutStyle.CARD_FULL -> {
+            val gpuModelShort = t.gpuModel.ifBlank { "Adreno" }
+            val batFull = if (t.batteryLevel >= 0) "${t.batteryLevel}% $powerText" else powerText
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HudMetric("FPS", "$fpsText $hzText".trim(), tokens.accentGreen)
+                    HudMetric("CPU", cpuFullText, tokens.accentCyan)
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HudMetric("GPU", "$gpuText ($gpuModelShort)", tokens.accentRed)
+                    HudMetric("RAM", ramText, tokens.textPrimary)
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HudMetric("TEMP", tempText, tokens.accentAmber)
+                    HudMetric("BAT", batFull, tokens.accentGreen)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HudMetric(label: String, value: String, valueColor: Color) {
+private fun HudDot(color: Color) {
+    Text(
+        text = "•",
+        color = color.copy(alpha = 0.55f),
+        fontSize = 9.sp,
+        maxLines = 1,
+        softWrap = false,
+    )
+}
+
+@Composable
+private fun HudMetric(label: String, value: String, valueColor: Color, fontSize: Int = 11) {
     val tokens = LocalOxyTokens.current
     Row(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -137,14 +206,18 @@ private fun HudMetric(label: String, value: String, valueColor: Color) {
         Text(
             text = label,
             color = tokens.textSecondary,
-            fontSize = 10.sp,
+            fontSize = (fontSize - 1).sp,
             fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
         )
         Text(
             text = value,
             color = valueColor,
-            fontSize = 11.sp,
+            fontSize = fontSize.sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

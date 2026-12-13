@@ -193,6 +193,20 @@ object ShizukuManager {
             svc.launchFreeform(componentName, displayId, bounds.left, bounds.top, bounds.right, bounds.bottom)
         }
 
+    suspend fun launchFullscreen(componentName: String, displayId: Int = 0): Boolean {
+        val target = componentName.trim()
+        if (target.isBlank()) return false
+        val safeDisplay = displayId.coerceAtLeast(0)
+        val quotedTarget = "'${target.replace("'", "'\"'\"'")}'"
+        val cmd = if (target.contains('/')) {
+            "am start --display $safeDisplay --windowingMode 1 -n $quotedTarget"
+        } else {
+            "am start --display $safeDisplay --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $quotedTarget"
+        }
+        val out = withService("") { svc -> svc.execCommand(cmd).orEmpty() }
+        return out.isNotBlank() && (!out.contains("Error:") || out.contains("Warning: Activity not started"))
+    }
+
     suspend fun resizeTask(taskId: Int, bounds: Rect): Boolean =
         withService(false) { svc ->
             svc.resizeTask(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)

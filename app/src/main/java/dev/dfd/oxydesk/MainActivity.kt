@@ -177,6 +177,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        OxyDeskState.setForegroundPackage(packageName)
+        OxyDeskState.setFullscreenAppActive(false)
         ShizukuManager.refreshStatus()
         refreshPermissions()
     }

@@ -27,4 +27,6 @@ data class TaskbarConfig(
     val showBattery: Boolean = true,
     val showWifi: Boolean = true,
     val showMiniTelemetry: Boolean = false,
+    val autoHideInFullscreen: Boolean = false,
+    val launchAppsInFullscreen: Boolean = false,
 )

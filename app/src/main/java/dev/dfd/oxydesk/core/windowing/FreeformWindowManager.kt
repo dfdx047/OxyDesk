@@ -44,19 +44,36 @@ object FreeformWindowManager {
         app: InstalledApp,
         preset: WindowPreset = OxyDeskState.preferredPreset.value,
         displayId: Int = OxyDeskState.targetDisplayId.value,
+        allowFullscreenOverride: Boolean = true,
     ): Boolean = withContext(Dispatchers.IO) {
-        val bounds = WindowBoundsCalculator.calculateBounds(context, preset, displayId)
+        val openFullscreen = preset == WindowPreset.TELA_CHEIA ||
+            (allowFullscreenOverride && OxyDeskState.taskbarConfig.value.launchAppsInFullscreen)
         val hasShizuku = ShizukuManager.status.value == ShizukuStatus.CONNECTED
-        val success = if (hasShizuku) {
-            val ok = ShizukuManager.launchFreeform(app.componentName, displayId, bounds)
+        val success = if (openFullscreen) {
+            val ok = if (hasShizuku) {
+                ShizukuManager.launchFullscreen(app.componentName, displayId)
+            } else {
+                launchFullscreenWithActivityOptions(context, app, displayId)
+            }
             if (ok) {
-                OxyDeskState.setStatusMessage("${app.label} aberto em ${preset.labelPtBr}")
+                OxyDeskState.setStatusMessage("${app.label} aberto em Tela Cheia")
                 true
+            } else {
+                launchFullscreenWithActivityOptions(context, app, displayId)
+            }
+        } else {
+            val bounds = WindowBoundsCalculator.calculateBounds(context, preset, displayId)
+            if (hasShizuku) {
+                val ok = ShizukuManager.launchFreeform(app.componentName, displayId, bounds)
+                if (ok) {
+                    OxyDeskState.setStatusMessage("${app.label} aberto em ${preset.labelPtBr}")
+                    true
+                } else {
+                    launchWithActivityOptions(context, app, bounds, displayId)
+                }
             } else {
                 launchWithActivityOptions(context, app, bounds, displayId)
             }
-        } else {
-            launchWithActivityOptions(context, app, bounds, displayId)
         }
         refreshRunningWindows(context)
         success
@@ -278,6 +295,30 @@ object FreeformWindowManager {
             false
         } catch (_: SecurityException) {
             OxyDeskState.setStatusMessage(fallbackMsg)
+            false
+        }
+    }
+
+    private fun launchFullscreenWithActivityOptions(
+        context: Context,
+        app: InstalledApp,
+        displayId: Int,
+    ): Boolean {
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            component = ComponentName(app.packageName, app.activityName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            val options = ActivityOptions.makeBasic()
+            if (displayId > 0) {
+                options.setLaunchDisplayId(displayId)
+            }
+            context.startActivity(intent, options.toBundle())
+            OxyDeskState.setStatusMessage("${app.label} aberto em Tela Cheia")
+            true
+        }.getOrElse {
+            Log.w(TAG, "Falha ao abrir ${app.componentName} em tela cheia: ${it.message}")
             false
         }
     }

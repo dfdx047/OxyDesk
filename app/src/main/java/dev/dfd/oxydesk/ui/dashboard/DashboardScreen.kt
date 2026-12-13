@@ -387,10 +387,9 @@ private fun ThemeSelectorCard(
 private fun TaskbarCustomizeCard() {
     val tokens = LocalOxyTokens.current
     val config by OxyDeskState.taskbarConfig.collectAsState()
-    val titleBarEnabled by OxyDeskState.isFloatingTitleBarEnabled.collectAsState()
 
     DashboardCard(
-        title = "Personalizar Taskbar e Janelas",
+        title = "Personalizar Taskbar",
         icon = Icons.Rounded.Tune,
         accent = tokens.accentCyan,
     ) {
@@ -530,12 +529,17 @@ private fun TaskbarCustomizeCard() {
         )
 
         HorizontalDivider(color = tokens.specularMid)
-        ModeSwitchRow(
-            title = "Barra de Título Liquid Glass Flutuante",
-            subtitle = "Motor Freeform AOSP (UID 2000; Flexible Window restrito ao sistema no Android 17). Barra leve de 28dp sobre a janela em foco.",
-            checked = titleBarEnabled,
-            icon = Icons.Rounded.DesktopWindows,
-            onCheckedChange = { OxyDeskState.setFloatingTitleBarEnabled(it) },
+        Text("Comportamento e Abertura de Apps", color = tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+
+        CompactToggleRow(
+            label = "Ocultar Taskbar em tela cheia (Auto-Hide)",
+            checked = config.autoHideInFullscreen,
+            onCheckedChange = { v -> OxyDeskState.updateTaskbarConfig { it.copy(autoHideInFullscreen = v) } },
+        )
+        CompactToggleRow(
+            label = "Abrir apps em Tela Cheia",
+            checked = config.launchAppsInFullscreen,
+            onCheckedChange = { v -> OxyDeskState.updateTaskbarConfig { it.copy(launchAppsInFullscreen = v) } },
         )
     }
 }
@@ -646,8 +650,8 @@ private fun ControlsCard(
         )
         HorizontalDivider(color = tokens.specularMid)
         ModeSwitchRow(
-            title = "Ocultar Taskbar Automaticamente (Auto-Hide)",
-            subtitle = "Recolhe na borda inferior e revela ao encostar o mouse ou deslizar",
+            title = "Ocultar Taskbar sempre (Auto-Hide global)",
+            subtitle = "Recolhe na borda inferior em qualquer tela e revela ao encostar o mouse ou deslizar",
             checked = autoHideEnabled,
             icon = Icons.Rounded.Dock,
             onCheckedChange = onToggleAutoHide,
@@ -674,19 +678,29 @@ private fun ControlsCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Estilo do HUD:", color = tokens.textSecondary, fontSize = 12.sp)
+            Text("Estilo HUD:", color = tokens.textSecondary, fontSize = 12.sp, maxLines = 1, softWrap = false)
             for (style in HudLayoutStyle.entries) {
                 val active = hudLayout == style
                 Box(
                     modifier = Modifier
+                        .weight(1f)
                         .liquidGlassSurface(
                             shape = RoundedCornerShape(10.dp),
                             activeAccent = if (active) tokens.accentCyan else null,
                         )
                         .clickable { onSelectHudLayout(style) }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(style.labelPtBr, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = style.labelPtBr,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

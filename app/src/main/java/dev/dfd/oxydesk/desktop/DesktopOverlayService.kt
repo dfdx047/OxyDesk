@@ -9,13 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
-import android.graphics.Rect
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
-import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,8 +45,6 @@ import dev.dfd.oxydesk.core.state.TaskbarStyle
 import dev.dfd.oxydesk.core.telemetry.BatteryBadgeState
 import dev.dfd.oxydesk.core.telemetry.TelemetryCollector
 import dev.dfd.oxydesk.core.windowing.FreeformWindowManager
-import dev.dfd.oxydesk.core.windowing.RunningWindow
-import dev.dfd.oxydesk.core.windowing.WindowBoundsCalculator
 import dev.dfd.oxydesk.core.windowing.WindowPreset
 import dev.dfd.oxydesk.gamemode.GameHubHandleUi
 import dev.dfd.oxydesk.gamemode.GameHubPanelUi
@@ -122,16 +118,11 @@ class DesktopOverlayService : Service() {
     private var gameHandleHost: OverlayHost? = null
     private var gamePanelHost: OverlayHost? = null
     private var hudHost: OverlayHost? = null
-    private var titleBarHost: OverlayHost? = null
 
     private var taskbarParams: WindowManager.LayoutParams? = null
     private var gameHandleParams: WindowManager.LayoutParams? = null
     private var hudParams: WindowManager.LayoutParams? = null
     private var hudLockedApplied: Boolean? = null
-    private var titleBarParams: WindowManager.LayoutParams? = null
-    private var titleBarTaskId: Int = -1
-    private var lastTitleBarBounds: Rect? = null
-    private var titleBarRepositionJob: Job? = null
     private var windowsRefreshJob: Job? = null
     private var autoHideTimerJob: Job? = null
     private var hasProcessedCommand = false
@@ -263,7 +254,7 @@ class DesktopOverlayService : Service() {
                 OxyDeskState.isDesktopModeActive,
                 OxyDeskState.isTaskbarForcedInGame,
                 OxyDeskState.isTaskbarAutoHideEnabled,
-                OxyDeskState.isFullscreenAppActive,
+                OxyDeskState.isAutoHiddenByFullscreen,
                 OxyDeskState.isTaskbarRevealedFromAutoHide,
                 OxyDeskState.isStartMenuOpen,
                 OxyDeskState.isControlCenterOpen,
@@ -275,7 +266,7 @@ class DesktopOverlayService : Service() {
                 val desktop = values[0] as Boolean
                 val forced = values[1] as Boolean
                 val autoHide = values[2] as Boolean
-                val fullscreenActive = values[3] as Boolean
+                val autoHiddenByFs = values[3] as Boolean
                 val revealed = values[4] as Boolean
                 val startOpen = values[5] as Boolean
                 val centerOpen = values[6] as Boolean
@@ -285,9 +276,10 @@ class DesktopOverlayService : Service() {
                 val tbConfig = values[10] as TaskbarConfig
 
                 val desktopBarRequested = desktop || forced
-                val autoHideTriggered = (autoHide || fullscreenActive) && !forced
+                val autoHideTriggered = (autoHide || (tbConfig.autoHideInFullscreen && autoHiddenByFs)) && !forced
                 val hideCollapsed = desktop && autoHideTriggered && !revealed && !startOpen && !centerOpen
                 OverlayVisibilitySnapshot(
+                    desktopBarRequested = desktopBarRequested,
                     showTaskbar = desktopBarRequested && !hideCollapsed,
                     showAutoHideTrigger = desktopBarRequested && hideCollapsed,
                     showStartMenu = desktopBarRequested && startOpen,
@@ -299,6 +291,14 @@ class DesktopOverlayService : Service() {
                 )
             }.collect { snap ->
                 if (!Settings.canDrawOverlays(this@DesktopOverlayService)) return@collect
+                if (snap.desktopBarRequested) {
+                    if (windowsRefreshJob?.isActive != true) {
+                        startWindowsRefreshLoop()
+                    }
+                } else {
+                    windowsRefreshJob?.cancel()
+                    windowsRefreshJob = null
+                }
                 syncTaskbar(snap.showTaskbar, snap.taskbarConfig)
                 syncAutoHideTrigger(snap.showAutoHideTrigger)
                 syncStartMenu(snap.showStartMenu, snap.taskbarConfig)
@@ -315,45 +315,6 @@ class DesktopOverlayService : Service() {
             }
         }
 
-        // Barra de título Liquid Glass flutuante acoplada apenas à janela freeform em foco
-        serviceScope.launch {
-            combine(
-                OxyDeskState.isDesktopModeActive,
-                OxyDeskState.isFloatingTitleBarEnabled,
-                OxyDeskState.isStartMenuOpen,
-                OxyDeskState.isControlCenterOpen,
-                OxyDeskState.isAltTabOpen,
-                OxyDeskState.isGamePanelOpen,
-                OxyDeskState.openWindows,
-                OxyDeskState.foregroundPackage,
-            ) { values ->
-                val desktop = values[0] as Boolean
-                val enabled = values[1] as Boolean
-                val startOpen = values[2] as Boolean
-                val centerOpen = values[3] as Boolean
-                val altTab = values[4] as Boolean
-                val gamePanel = values[5] as Boolean
-                @Suppress("UNCHECKED_CAST")
-                val windows = values[6] as List<RunningWindow>
-                val fgPkg = values[7] as String
-
-                if (!desktop || !enabled || startOpen || centerOpen || altTab || gamePanel) {
-                    null
-                } else {
-                    val focused = windows.firstOrNull { it.isFocused && it.visible && it.isFreeform }
-                        ?: windows.firstOrNull { it.packageName == fgPkg && it.visible && it.isFreeform }
-                    if (focused != null && focused.bounds.width() > 240 && focused.bounds.height() > 200) {
-                        focused
-                    } else {
-                        null
-                    }
-                }
-            }.collect { focusedWindow ->
-                if (!Settings.canDrawOverlays(this@DesktopOverlayService)) return@collect
-                syncFloatingTitleBar(focusedWindow)
-            }
-        }
-
         serviceScope.launch {
             combine(
                 OxyDeskState.isTelemetryHudVisible,
@@ -366,13 +327,13 @@ class DesktopOverlayService : Service() {
                 }
         }
 
-        // Refresh orientado a eventos quando o app em foco muda
+        // Refresh orientado a eventos quando o app em foco muda (mantém retorno automático de tela cheia)
         serviceScope.launch {
             OxyDeskState.foregroundPackage.drop(1).collect { pkg ->
-                if (taskbarHost != null || OxyDeskState.isFullscreenAppActive.value) {
+                if (OxyDeskState.isDesktopModeActive.value || OxyDeskState.isTaskbarForcedInGame.value) {
                     FreeformWindowManager.refreshRunningWindows(this@DesktopOverlayService)
                 }
-                if ((OxyDeskState.isTaskbarAutoHideEnabled.value || OxyDeskState.isFullscreenAppActive.value) && pkg.isNotBlank()) {
+                if ((OxyDeskState.isTaskbarAutoHideEnabled.value || OxyDeskState.isAutoHiddenByFullscreen.value) && pkg.isNotBlank()) {
                     OxyDeskState.setTaskbarRevealedFromAutoHide(false)
                 }
             }
@@ -380,6 +341,7 @@ class DesktopOverlayService : Service() {
     }
 
     private data class OverlayVisibilitySnapshot(
+        val desktopBarRequested: Boolean,
         val showTaskbar: Boolean,
         val showAutoHideTrigger: Boolean,
         val showStartMenu: Boolean,
@@ -509,8 +471,7 @@ class DesktopOverlayService : Service() {
             if (safeAddView(host, params)) {
                 taskbarHost = host
                 taskbarParams = params
-                startWindowsRefreshLoop()
-                if (OxyDeskState.isTaskbarAutoHideEnabled.value || OxyDeskState.isFullscreenAppActive.value) {
+                if (OxyDeskState.isTaskbarAutoHideEnabled.value || OxyDeskState.isAutoHiddenByFullscreen.value) {
                     bumpAutoHideCountdown()
                 }
             }
@@ -522,8 +483,6 @@ class DesktopOverlayService : Service() {
                 runCatching { windowManager.updateViewLayout(taskbarHost?.view, next) }
             }
         } else if (!show && taskbarHost != null) {
-            windowsRefreshJob?.cancel()
-            windowsRefreshJob = null
             autoHideTimerJob?.cancel()
             safeRemoveView(taskbarHost)
             taskbarHost = null
@@ -659,91 +618,6 @@ class DesktopOverlayService : Service() {
         }
     }
 
-    private fun syncFloatingTitleBar(window: RunningWindow?) {
-        if (window == null) {
-            titleBarRepositionJob?.cancel()
-            titleBarRepositionJob = null
-            if (titleBarHost != null) {
-                safeRemoveView(titleBarHost)
-                titleBarHost = null
-                titleBarParams = null
-                titleBarTaskId = -1
-                lastTitleBarBounds = null
-            }
-            return
-        }
-
-        val dm = resources.displayMetrics
-        val barH = (28 * dm.density).roundToInt()
-        val statusBarPx = WindowBoundsCalculator.readStatusBarHeightPx(this)
-        val targetX = window.bounds.left.coerceAtLeast(0)
-        val targetY = (window.bounds.top - barH).coerceAtLeast(statusBarPx)
-        val targetW = window.bounds.width().coerceAtLeast((220 * dm.density).roundToInt())
-
-        if (titleBarHost == null || titleBarTaskId != window.taskId) {
-            titleBarRepositionJob?.cancel()
-            safeRemoveView(titleBarHost)
-            titleBarHost = null
-
-            val host = createOverlayComposeView(this) {
-                val activeWindows by OxyDeskState.openWindows.collectAsState()
-                val liveWin = activeWindows.firstOrNull { it.taskId == window.taskId } ?: window
-                WindowTitleBarUi(
-                    window = liveWin,
-                    onMinimize = {
-                        serviceScope.launch { FreeformWindowManager.minimizeWindow(this@DesktopOverlayService, liveWin) }
-                    },
-                    onSnap = { preset ->
-                        serviceScope.launch { FreeformWindowManager.snapTask(this@DesktopOverlayService, liveWin.taskId, preset) }
-                    },
-                    onMaximize = {
-                        serviceScope.launch {
-                            FreeformWindowManager.snapTask(this@DesktopOverlayService, liveWin.taskId, WindowPreset.MAXIMIZADO)
-                        }
-                    },
-                    onClose = {
-                        serviceScope.launch { FreeformWindowManager.closeWindow(this@DesktopOverlayService, liveWin) }
-                    },
-                )
-            }
-            val params = WindowManager.LayoutParams(
-                targetW,
-                barH,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT,
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = targetX
-                y = targetY
-            }
-            if (safeAddView(host, params)) {
-                titleBarHost = host
-                titleBarParams = params
-                titleBarTaskId = window.taskId
-                lastTitleBarBounds = Rect(window.bounds)
-            }
-        } else if (lastTitleBarBounds != window.bounds) {
-            lastTitleBarBounds = Rect(window.bounds)
-            // Oculta temporariamente durante movimentação/redimensionamento para manter 0 lag no mouse
-            titleBarHost?.view?.visibility = View.GONE
-            titleBarRepositionJob?.cancel()
-            titleBarRepositionJob = serviceScope.launch {
-                delay(320L)
-                val p = titleBarParams ?: return@launch
-                p.x = targetX
-                p.y = targetY
-                p.width = targetW
-                runCatching {
-                    windowManager.updateViewLayout(titleBarHost?.view, p)
-                    titleBarHost?.view?.visibility = View.VISIBLE
-                }
-            }
-        }
-    }
-
     private fun syncControlCenter(show: Boolean) {
         if (show && controlCenterHost == null) {
             val dm = resources.displayMetrics
@@ -770,7 +644,12 @@ class DesktopOverlayService : Service() {
                     onSelectDisplay = { id -> OxyDeskState.setTargetDisplayId(id) },
                     onToggleGameHub = { OxyDeskState.setGameHubEnabled(it) },
                     onToggleHud = { OxyDeskState.setTelemetryHudVisible(it) },
-                    onToggleAutoHide = { OxyDeskState.setTaskbarAutoHideEnabled(it) },
+                    onToggleAutoHideInFullscreen = { enabled ->
+                        OxyDeskState.updateTaskbarConfig { it.copy(autoHideInFullscreen = enabled) }
+                    },
+                    onToggleLaunchFullscreen = { enabled ->
+                        OxyDeskState.updateTaskbarConfig { it.copy(launchAppsInFullscreen = enabled) }
+                    },
                     onOpenOpenCanvas = {
                         OxyDeskState.setControlCenterOpen(false)
                         FreeformWindowManager.openOpenCanvas(this@DesktopOverlayService)
@@ -1057,10 +936,7 @@ class DesktopOverlayService : Service() {
     }
 
     private fun removeAllOverlays() {
-        titleBarRepositionJob?.cancel()
-        titleBarRepositionJob = null
         TelemetryCollector.release("taskbar_mini")
-        safeRemoveView(titleBarHost)
         safeRemoveView(startMenuHost)
         safeRemoveView(controlCenterHost)
         safeRemoveView(altTabHost)
@@ -1069,7 +945,6 @@ class DesktopOverlayService : Service() {
         safeRemoveView(gamePanelHost)
         safeRemoveView(gameHandleHost)
         safeRemoveView(hudHost)
-        titleBarHost = null
         startMenuHost = null
         controlCenterHost = null
         altTabHost = null
@@ -1079,9 +954,6 @@ class DesktopOverlayService : Service() {
         gameHandleHost = null
         hudHost = null
         taskbarParams = null
-        titleBarParams = null
-        titleBarTaskId = -1
-        lastTitleBarBounds = null
         gameHandleParams = null
         hudParams = null
     }

@@ -2,7 +2,8 @@ package dev.dfd.oxydesk.core.gamemode
 
 enum class HudLayoutStyle(val labelPtBr: String) {
     BAR_COMPACT("Barra Fina"),
-    CARD("Card Compacto"),
+    CARD_COMPACT("Card Compacto"),
+    CARD_FULL("Card Completo"),
 }
 
 data class GameProfile(

@@ -51,9 +51,14 @@ class DesktopLauncherActivity : ComponentActivity() {
             val visualTheme by OxyDeskState.visualTheme.collectAsState()
             OxyDeskTheme(visualTheme = visualTheme) {
                 DesktopHomeUi(
-                    onLaunchApp = { app, preset ->
+                    onLaunchApp = { app, preset, allowFullscreenOverride ->
                         lifecycleScope.launch {
-                            FreeformWindowManager.launchApp(this@DesktopLauncherActivity, app, preset)
+                            FreeformWindowManager.launchApp(
+                                context = this@DesktopLauncherActivity,
+                                app = app,
+                                preset = preset,
+                                allowFullscreenOverride = allowFullscreenOverride,
+                            )
                         }
                     },
                     onArrangeWindows = {
@@ -79,6 +84,8 @@ class DesktopLauncherActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        OxyDeskState.setForegroundPackage(packageName)
+        OxyDeskState.setFullscreenAppActive(false)
         ShizukuManager.refreshStatus()
         if (Settings.canDrawOverlays(this) && !OxyDeskState.isDesktopModeActive.value) {
             DesktopOverlayService.sendAction(this, DesktopOverlayService.ACTION_SET_DESKTOP, true)

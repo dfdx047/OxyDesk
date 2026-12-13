@@ -51,10 +51,19 @@ class OxyAccessibilityService : AccessibilityService() {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString().orEmpty()
         if (pkg.isBlank() ||
-            pkg == packageName ||
             pkg == "com.android.systemui" ||
             pkg == "com.coloros.smartsidebar"
         ) {
+            return
+        }
+        if (pkg == packageName) {
+            val cls = event.className?.toString().orEmpty()
+            if (cls == DesktopLauncherActivity::class.java.name || cls == "dev.dfd.oxydesk.MainActivity") {
+                mainHandler.removeCallbacks(applyForegroundRunnable)
+                pendingPackage = pkg
+                OxyDeskState.setForegroundPackage(pkg)
+                OxyDeskState.setFullscreenAppActive(false)
+            }
             return
         }
         if (pkg == pendingPackage && OxyDeskState.foregroundPackage.value == pkg) return

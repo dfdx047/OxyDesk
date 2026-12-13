@@ -384,10 +384,17 @@ fun GameHubPanelUi(
                                 profileHudLayout = style
                                 OxyDeskState.setHudLayoutStyle(style)
                             }
-                            .padding(vertical = 6.dp),
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(style.labelPtBr, color = Color.White, fontSize = 10.sp)
+                        Text(
+                            text = style.labelPtBr,
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }

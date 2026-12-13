@@ -20,6 +20,7 @@ enum class WindowPreset(val labelPtBr: String, val shortLabel: String) {
     CANTO_SUP_DIR("Canto Sup. Direito", "Sup. Dir"),
     CANTO_INF_ESQ("Canto Inf. Esquerdo", "Inf. Esq"),
     CANTO_INF_DIR("Canto Inf. Direito", "Inf. Dir"),
+    TELA_CHEIA("Tela Cheia", "Tela Cheia"),
 }
 
 enum class WindowLayoutPreset(val labelPtBr: String) {
@@ -85,7 +86,8 @@ object WindowBoundsCalculator {
         val density = dm.density
         val config = OxyDeskState.taskbarConfig.value
         val taskbarPx = (config.density.heightDp * density).toInt()
-        val isAutoHide = OxyDeskState.isTaskbarAutoHideEnabled.value || OxyDeskState.isFullscreenAppActive.value
+        val isAutoHide = OxyDeskState.isTaskbarAutoHideEnabled.value ||
+            (config.autoHideInFullscreen && OxyDeskState.isFullscreenAppActive.value)
         val isFixedBar = config.style == TaskbarStyle.FIXED_BAR
         val statusBarPx = if (displayId == Display.DEFAULT_DISPLAY) readStatusBarHeightPx(context) else (12f * density).toInt()
         val workArea = getDesktopWorkArea(
@@ -138,6 +140,10 @@ object WindowBoundsCalculator {
             }
             WindowPreset.CANTO_INF_DIR -> {
                 Rect(midX + (gapPx / 2), midY + (gapPx / 2), work.right - gapPx, usableBottom - gapPx)
+            }
+            WindowPreset.TELA_CHEIA -> {
+                val (fullW, fullH) = resolveDisplayBounds(context, displayId)
+                Rect(0, 0, fullW, fullH)
             }
         }
     }
