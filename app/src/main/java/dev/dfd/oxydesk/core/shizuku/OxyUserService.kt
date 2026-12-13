@@ -15,6 +15,7 @@ import org.json.JSONObject
 import java.io.File
 import java.lang.reflect.Method
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 
 /**
@@ -42,7 +43,9 @@ class OxyUserService() : IOxyUserService.Stub() {
     private var atmResizeTaskMethod: Method? = null
     private var atmSetFocusedTaskMethod: Method? = null
     private var atmRemoveTaskMethod: Method? = null
+    private var atmMoveTaskToBackMethod: Method? = null
     private var amMoveTaskToFrontMethod: Method? = null
+    private var amMoveTaskToBackMethod: Method? = null
     private var winConfigGetModeMethod: Method? = null
     private var winConfigGetBoundsMethod: Method? = null
 
@@ -61,6 +64,7 @@ class OxyUserService() : IOxyUserService.Stub() {
 
     override fun launchFreeform(
         componentName: String?,
+        displayId: Int,
         left: Int,
         top: Int,
         right: Int,
@@ -69,10 +73,11 @@ class OxyUserService() : IOxyUserService.Stub() {
         if (componentName.isNullOrBlank()) return false
         val target = componentName.trim()
         val pkg = target.substringBefore('/')
+        val safeDisplay = displayId.coerceAtLeast(0)
         val cmd = if (target.contains('/')) {
-            "am start --display 0 --windowingMode 5 -n ${shellQuote(target)}"
+            "am start --display $safeDisplay --windowingMode 5 -n ${shellQuote(target)}"
         } else {
-            "am start --display 0 --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER ${shellQuote(pkg)}"
+            "am start --display $safeDisplay --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER ${shellQuote(pkg)}"
         }
         val output = PersistentShell.exec(cmd)
         if (output.contains("Error:") && !output.contains("Warning: Activity not started")) {
@@ -84,10 +89,8 @@ class OxyUserService() : IOxyUserService.Stub() {
             for (attempt in 0 until 4) {
                 Thread.sleep(if (attempt == 0) 90L else 120L)
                 val task = queryRunningTasksFast().firstOrNull { it.packageName == pkg }
-                if (task != null) {
-                    if (resizeTaskInternal(task.taskId, rect)) {
-                        return true
-                    }
+                if (task != null && resizeTaskInternal(task.taskId, rect)) {
+                    return true
                 }
             }
         }
@@ -143,6 +146,31 @@ class OxyUserService() : IOxyUserService.Stub() {
         return false
     }
 
+    override fun minimizeTask(taskId: Int): Boolean {
+        if (taskId <= 0) return false
+        ensureBinderApis()
+        val atmOk = runCatching {
+            val atm = activityTaskManager ?: return@runCatching false
+            val m = atmMoveTaskToBackMethod ?: return@runCatching false
+            when (m.parameterTypes.size) {
+                1 -> (m.invoke(atm, taskId) as? Boolean) ?: true
+                2 -> (m.invoke(atm, taskId, true) as? Boolean) ?: true
+                else -> false
+            }
+        }.getOrDefault(false)
+        if (atmOk) return true
+
+        return runCatching {
+            val am = activityManager ?: return@runCatching false
+            val m = amMoveTaskToBackMethod ?: return@runCatching false
+            when (m.parameterTypes.size) {
+                1 -> (m.invoke(am, taskId) as? Boolean) ?: true
+                2 -> (m.invoke(am, taskId, true) as? Boolean) ?: true
+                else -> false
+            }
+        }.getOrDefault(false)
+    }
+
     override fun removeTask(taskId: Int): Boolean {
         if (taskId <= 0) return false
         ensureBinderApis()
@@ -164,13 +192,18 @@ class OxyUserService() : IOxyUserService.Stub() {
     override fun getRunningTasksJson(): String {
         val tasks = queryRunningTasksFast()
         val arr = JSONArray()
+        var topVisibleMarked = false
         for (t in tasks) {
+            val isFocused = !topVisibleMarked && t.visible
+            if (isFocused) topVisibleMarked = true
             val obj = JSONObject()
             obj.put("taskId", t.taskId)
+            obj.put("displayId", t.displayId)
             obj.put("packageName", t.packageName)
             obj.put("componentName", t.componentName)
             obj.put("windowingMode", t.windowingMode)
             obj.put("visible", t.visible)
+            obj.put("focused", isFocused)
             obj.put("left", t.left)
             obj.put("top", t.top)
             obj.put("right", t.right)
@@ -195,7 +228,6 @@ class OxyUserService() : IOxyUserService.Stub() {
     override fun readFastHardwareTelemetryJson(): String {
         val root = JSONObject()
 
-        // 1. CPU uso (/proc/stat) e clocks (/sys/devices/system/cpu/cpufreq/policy*)
         root.put("cpuPercent", readCpuUsagePercent())
         val clusterJson = JSONArray()
         var maxCurCpuMhz = 0
@@ -220,20 +252,17 @@ class OxyUserService() : IOxyUserService.Stub() {
         root.put("cpuPeakMhz", maxCurCpuMhz)
         root.put("cpuClusters", clusterJson)
 
-        // 2. GPU Adreno (/sys/class/kgsl/kgsl-3d0/gpubusy e gpu_model)
         if (cachedGpuModel == null) {
             cachedGpuModel = readTextFile(File("/sys/class/kgsl/kgsl-3d0/gpu_model"))?.trim().orEmpty()
         }
         root.put("gpuModel", cachedGpuModel ?: "")
         root.put("gpuPercent", readGpuBusyPercent())
-        root.put("gpuClockMhz", -1) // Bloqueado pelo SELinux em UID 2000 conforme auditoria
+        root.put("gpuClockMhz", -1)
 
-        // 3. RAM (/proc/meminfo)
         val (ramTotalMb, ramUsedMb) = readMemInfoMb()
         root.put("ramTotalMb", ramTotalMb)
         root.put("ramUsedMb", ramUsedMb)
 
-        // 4. Temperaturas (/sys/class/thermal/thermal_zone*)
         ensureThermalZonesCached()
         root.put("cpuTempC", readMaxThermalCelsius(cpuThermalFiles.orEmpty()) ?: -1.0)
         root.put("gpuTempC", readMaxThermalCelsius(gpuThermalFiles.orEmpty()) ?: -1.0)
@@ -323,13 +352,61 @@ class OxyUserService() : IOxyUserService.Stub() {
         }.toString()
     }
 
-    override fun setRefreshRate(hz: Int): Boolean {
-        val out = if (hz <= 0) {
-            PersistentShell.exec("cmd display reset-user-preferred-display-mode 0")
-        } else {
-            PersistentShell.exec("cmd display set-user-preferred-display-mode 2120 3000 $hz 0 false")
+    override fun setRefreshRate(displayId: Int, width: Int, height: Int, hz: Int): Boolean {
+        val safeDisplay = displayId.coerceAtLeast(0)
+        val w = if (width > 0) width else 2120
+        val h = if (height > 0) height else 3000
+        if (hz <= 0) {
+            val out = PersistentShell.exec(
+                "cmd display clear-user-preferred-display-mode $safeDisplay && cmd display reset-user-preferred-display-mode $safeDisplay",
+            )
+            if (safeDisplay == 0) {
+                PersistentShell.exec("settings delete system min_refresh_rate; settings put system peak_refresh_rate 120.00001")
+            }
+            return !out.contains("Error", ignoreCase = true)
+        }
+
+        var out = PersistentShell.exec("cmd display set-user-preferred-display-mode $w $h $hz $safeDisplay true")
+        val verify = PersistentShell.exec("cmd display get-user-preferred-display-mode $safeDisplay")
+        if (verify.contains("null", ignoreCase = true)) {
+            val preciseHz = when (hz) {
+                144 -> "144.00002"
+                120 -> "120.00001"
+                60 -> "60.000004"
+                else -> hz.toString()
+            }
+            out = PersistentShell.exec("cmd display set-user-preferred-display-mode $w $h $preciseHz $safeDisplay true")
+        }
+        if (safeDisplay == 0) {
+            PersistentShell.exec("settings put system peak_refresh_rate ${hz}.0")
         }
         return !out.contains("Error", ignoreCase = true)
+    }
+
+    override fun getBrightnessPercent(displayId: Int): Int {
+        val safeDisplay = displayId.coerceAtLeast(0)
+        val out = PersistentShell.exec("cmd display get-brightness --id $safeDisplay --unit percentage").trim()
+        val parsed = out.toFloatOrNull()
+        if (parsed != null) return parsed.roundToInt().coerceIn(1, 100)
+
+        val sysRaw = PersistentShell.exec("settings get system screen_brightness").trim().toFloatOrNull()
+        return if (sysRaw != null) {
+            ((sysRaw / 2047f) * 100f).roundToInt().coerceIn(1, 100)
+        } else {
+            50
+        }
+    }
+
+    override fun setBrightnessPercent(displayId: Int, percent: Int): Boolean {
+        val safeDisplay = displayId.coerceAtLeast(0)
+        val p = percent.coerceIn(5, 100)
+        val out = PersistentShell.exec("cmd display set-brightness $p --id $safeDisplay --unit percentage")
+        if (!out.contains("Error", ignoreCase = true) && !out.contains("Exception", ignoreCase = true)) {
+            return true
+        }
+        val norm = (p / 100f).coerceIn(0.05f, 1f)
+        val fb = PersistentShell.exec("cmd display set-brightness $norm --id $safeDisplay")
+        return !fb.contains("Error", ignoreCase = true)
     }
 
     override fun setGameMode(packageName: String?, mode: String?): Boolean {
@@ -370,6 +447,9 @@ class OxyUserService() : IOxyUserService.Stub() {
                     atmRemoveTaskMethod = methods.firstOrNull {
                         it.name == "removeTask" && it.parameterTypes.size == 1
                     }
+                    atmMoveTaskToBackMethod = methods.firstOrNull {
+                        it.name == "moveTaskToBack" && it.parameterTypes.size in 1..2
+                    }
                 }
             }
 
@@ -380,8 +460,12 @@ class OxyUserService() : IOxyUserService.Stub() {
                 val am = asInterface.invoke(null, amBinder)
                 activityManager = am
                 if (am != null) {
-                    amMoveTaskToFrontMethod = am.javaClass.methods.firstOrNull {
+                    val amMethods = am.javaClass.methods
+                    amMoveTaskToFrontMethod = amMethods.firstOrNull {
                         it.name == "moveTaskToFront" && it.parameterTypes.size in 2..3
+                    }
+                    amMoveTaskToBackMethod = amMethods.firstOrNull {
+                        it.name == "moveTaskToBack" && it.parameterTypes.size in 1..2
                     }
                 }
             }
@@ -412,6 +496,7 @@ class OxyUserService() : IOxyUserService.Stub() {
 
     private data class ParsedTask(
         val taskId: Int,
+        val displayId: Int,
         val packageName: String,
         val componentName: String,
         val windowingMode: String,
@@ -422,7 +507,6 @@ class OxyUserService() : IOxyUserService.Stub() {
         val bottom: Int,
     )
 
-    @Suppress("UNCHECKED_CAST")
     private fun queryRunningTasksFast(): List<ParsedTask> {
         ensureBinderApis()
         val atm = activityTaskManager
@@ -459,6 +543,11 @@ class OxyUserService() : IOxyUserService.Stub() {
             field.getBoolean(info)
         }.getOrElse { true }
 
+        val displayId = runCatching {
+            val field = info.javaClass.getField("displayId")
+            field.getInt(info)
+        }.getOrElse { 0 }
+
         var modeCode = 1
         var bounds = Rect()
         runCatching {
@@ -482,6 +571,7 @@ class OxyUserService() : IOxyUserService.Stub() {
 
         return ParsedTask(
             taskId = taskId,
+            displayId = displayId,
             packageName = pkg,
             componentName = comp.flattenToShortString(),
             windowingMode = modeLabel,
@@ -506,7 +596,7 @@ class OxyUserService() : IOxyUserService.Stub() {
             val pkg = affinity.substringBefore(':')
             if (pkg.isBlank() || pkg == "dev.dfd.oxydesk" || pkg == "com.android.launcher") continue
             if (tasks.any { it.taskId == id }) continue
-            tasks.add(ParsedTask(id, pkg, pkg, "fullscreen", true, 0, 0, 0, 0))
+            tasks.add(ParsedTask(id, 0, pkg, pkg, "fullscreen", true, 0, 0, 0, 0))
             if (tasks.size >= 12) break
         }
         return tasks

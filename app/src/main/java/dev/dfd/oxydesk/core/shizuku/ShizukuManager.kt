@@ -188,9 +188,9 @@ object ShizukuManager {
             }
         } ?: default
 
-    suspend fun launchFreeform(componentName: String, bounds: Rect): Boolean =
+    suspend fun launchFreeform(componentName: String, displayId: Int, bounds: Rect): Boolean =
         withService(false) { svc ->
-            svc.launchFreeform(componentName, bounds.left, bounds.top, bounds.right, bounds.bottom)
+            svc.launchFreeform(componentName, displayId, bounds.left, bounds.top, bounds.right, bounds.bottom)
         }
 
     suspend fun resizeTask(taskId: Int, bounds: Rect): Boolean =
@@ -201,6 +201,11 @@ object ShizukuManager {
     suspend fun focusTask(taskId: Int, componentName: String): Boolean =
         withService(false) { svc ->
             svc.focusTask(taskId, componentName)
+        }
+
+    suspend fun minimizeTask(taskId: Int): Boolean =
+        withService(false) { svc ->
+            svc.minimizeTask(taskId)
         }
 
     suspend fun removeTask(taskId: Int): Boolean =
@@ -229,9 +234,19 @@ object ShizukuManager {
             svc.readFpsTimestatsJson(foregroundPackage).orEmpty()
         }
 
-    suspend fun setRefreshRate(hz: Int): Boolean =
+    suspend fun setRefreshRate(displayId: Int, width: Int, height: Int, hz: Int): Boolean =
         withService(false) { svc ->
-            svc.setRefreshRate(hz)
+            svc.setRefreshRate(displayId, width, height, hz)
+        }
+
+    suspend fun getBrightnessPercent(displayId: Int): Int =
+        withService(50) { svc ->
+            svc.getBrightnessPercent(displayId)
+        }
+
+    suspend fun setBrightnessPercent(displayId: Int, percent: Int): Boolean =
+        withService(false) { svc ->
+            svc.setBrightnessPercent(displayId, percent)
         }
 
     suspend fun setGameMode(packageName: String, mode: String): Boolean =

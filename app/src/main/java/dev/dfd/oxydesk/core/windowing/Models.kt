@@ -16,11 +16,13 @@ data class InstalledApp(
 
 data class RunningWindow(
     val taskId: Int,
+    val displayId: Int = 0,
     val packageName: String,
     val componentName: String,
     val label: String,
     val windowingMode: String,
     val visible: Boolean,
+    val isFocused: Boolean = false,
     val bounds: Rect,
     val iconBitmap: Bitmap?,
 ) {

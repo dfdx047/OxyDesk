@@ -15,10 +15,27 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import dev.dfd.oxydesk.MainActivity
 import dev.dfd.oxydesk.R
+import dev.dfd.oxydesk.core.display.DisplayMonitor
+import dev.dfd.oxydesk.core.gamemode.GameProfileManager
 import dev.dfd.oxydesk.core.shizuku.ShizukuManager
+import dev.dfd.oxydesk.core.state.HomeLauncherHelper
 import dev.dfd.oxydesk.core.state.OxyDeskState
 import dev.dfd.oxydesk.core.telemetry.BatteryBadgeState
 import dev.dfd.oxydesk.core.telemetry.TelemetryCollector
@@ -27,7 +44,6 @@ import dev.dfd.oxydesk.core.windowing.WindowPreset
 import dev.dfd.oxydesk.gamemode.GameHubHandleUi
 import dev.dfd.oxydesk.gamemode.GameHubPanelUi
 import dev.dfd.oxydesk.gamemode.TelemetryHudUi
-import dev.dfd.oxydesk.ui.theme.OxyVisualTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,9 +68,16 @@ class DesktopOverlayService : Service() {
         const val ACTION_SET_GAME_HUB = "dev.dfd.oxydesk.action.SET_GAME_HUB"
         const val ACTION_SET_HUD = "dev.dfd.oxydesk.action.SET_HUD"
         const val ACTION_TOGGLE_START_MENU = "dev.dfd.oxydesk.action.TOGGLE_START_MENU"
+        const val ACTION_TOGGLE_CONTROL_CENTER = "dev.dfd.oxydesk.action.TOGGLE_CONTROL_CENTER"
         const val ACTION_OPEN_GAME_PANEL = "dev.dfd.oxydesk.action.OPEN_GAME_PANEL"
+        const val ACTION_ALT_TAB_NEXT = "dev.dfd.oxydesk.action.ALT_TAB_NEXT"
+        const val ACTION_ALT_TAB_COMMIT = "dev.dfd.oxydesk.action.ALT_TAB_COMMIT"
+        const val ACTION_SHOW_DESKTOP = "dev.dfd.oxydesk.action.SHOW_DESKTOP"
+        const val ACTION_SNAP_FOCUSED = "dev.dfd.oxydesk.action.SNAP_FOCUSED"
+        const val ACTION_CLOSE_FOCUSED = "dev.dfd.oxydesk.action.CLOSE_FOCUSED"
         const val ACTION_STOP_ALL = "dev.dfd.oxydesk.action.STOP_ALL"
         const val EXTRA_ENABLED = "extra_enabled"
+        const val EXTRA_PRESET = "extra_preset"
 
         fun sendAction(context: Context, action: String, enabled: Boolean? = null) {
             val intent = Intent(context, DesktopOverlayService::class.java).apply {
@@ -69,25 +92,33 @@ class DesktopOverlayService : Service() {
                 context.startForegroundService(intent)
             }
         }
+
+        fun sendSnapFocused(context: Context, preset: WindowPreset) {
+            val intent = Intent(context, DesktopOverlayService::class.java).apply {
+                action = ACTION_SNAP_FOCUSED
+                putExtra(EXTRA_PRESET, preset.name)
+            }
+            context.startForegroundService(intent)
+        }
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var windowManager: WindowManager
 
     private var taskbarHost: OverlayHost? = null
+    private var autoHideTriggerHost: OverlayHost? = null
     private var startMenuHost: OverlayHost? = null
+    private var controlCenterHost: OverlayHost? = null
+    private var altTabHost: OverlayHost? = null
     private var gameHandleHost: OverlayHost? = null
     private var gamePanelHost: OverlayHost? = null
     private var hudHost: OverlayHost? = null
 
-    private var taskbarParams: WindowManager.LayoutParams? = null
-    private var startMenuParams: WindowManager.LayoutParams? = null
     private var gameHandleParams: WindowManager.LayoutParams? = null
-    private var gamePanelParams: WindowManager.LayoutParams? = null
     private var hudParams: WindowManager.LayoutParams? = null
-
     private var hudLockedApplied: Boolean? = null
     private var windowsRefreshJob: Job? = null
+    private var autoHideTimerJob: Job? = null
     private var hasProcessedCommand = false
 
     override fun onCreate() {
@@ -96,6 +127,8 @@ class DesktopOverlayService : Service() {
         OxyDeskState.init(this)
         ShizukuManager.init(this)
         BatteryBadgeState.register(this)
+        DisplayMonitor.start(this)
+        GameProfileManager.start()
         ensureNotificationChannel()
         startForegroundCompat()
 
@@ -133,11 +166,53 @@ class DesktopOverlayService : Service() {
                 if (!OxyDeskState.isDesktopModeActive.value && !OxyDeskState.isTaskbarForcedInGame.value) {
                     OxyDeskState.setDesktopModeActive(true)
                 }
+                OxyDeskState.setTaskbarRevealedFromAutoHide(true)
                 OxyDeskState.toggleStartMenu()
+            }
+            ACTION_TOGGLE_CONTROL_CENTER -> {
+                OxyDeskState.setTaskbarRevealedFromAutoHide(true)
+                OxyDeskState.toggleControlCenter()
             }
             ACTION_OPEN_GAME_PANEL -> {
                 OxyDeskState.setGameHubEnabled(true)
                 OxyDeskState.setGamePanelOpen(true)
+            }
+            ACTION_ALT_TAB_NEXT -> {
+                serviceScope.launch {
+                    FreeformWindowManager.refreshRunningWindows(this@DesktopOverlayService)
+                    val count = OxyDeskState.openWindows.value.size
+                    OxyDeskState.openOrStepAltTab(count)
+                }
+            }
+            ACTION_ALT_TAB_COMMIT -> {
+                val windows = OxyDeskState.openWindows.value
+                val idx = OxyDeskState.altTabSelectedIndex.value
+                OxyDeskState.closeAltTab()
+                if (windows.isNotEmpty()) {
+                    val chosen = windows[idx.coerceIn(0, windows.lastIndex)]
+                    serviceScope.launch {
+                        FreeformWindowManager.focusWindow(this@DesktopOverlayService, chosen)
+                    }
+                }
+            }
+            ACTION_SHOW_DESKTOP -> {
+                OxyDeskState.setStartMenuOpen(false)
+                OxyDeskState.setControlCenterOpen(false)
+                FreeformWindowManager.showDesktop(this)
+            }
+            ACTION_SNAP_FOCUSED -> {
+                val presetName = intent.getStringExtra(EXTRA_PRESET)
+                val preset = runCatching {
+                    if (presetName != null) WindowPreset.valueOf(presetName) else WindowPreset.FLUTUANTE_CENTRAL
+                }.getOrDefault(WindowPreset.FLUTUANTE_CENTRAL)
+                serviceScope.launch {
+                    FreeformWindowManager.snapFocusedWindow(this@DesktopOverlayService, preset)
+                }
+            }
+            ACTION_CLOSE_FOCUSED -> {
+                serviceScope.launch {
+                    FreeformWindowManager.closeFocusedWindow(this@DesktopOverlayService)
+                }
             }
             ACTION_STOP_ALL -> {
                 OxyDeskState.setDesktopModeActive(false)
@@ -156,9 +231,12 @@ class DesktopOverlayService : Service() {
 
     override fun onDestroy() {
         windowsRefreshJob?.cancel()
+        autoHideTimerJob?.cancel()
         TelemetryCollector.release("hud_overlay")
         TelemetryCollector.release("game_panel")
         BatteryBadgeState.unregister(this)
+        DisplayMonitor.stop()
+        GameProfileManager.stop()
         removeAllOverlays()
         serviceScope.cancel()
         super.onDestroy()
@@ -169,20 +247,42 @@ class DesktopOverlayService : Service() {
             combine(
                 OxyDeskState.isDesktopModeActive,
                 OxyDeskState.isTaskbarForcedInGame,
+                OxyDeskState.isTaskbarAutoHideEnabled,
+                OxyDeskState.isTaskbarRevealedFromAutoHide,
                 OxyDeskState.isStartMenuOpen,
+                OxyDeskState.isControlCenterOpen,
+                OxyDeskState.isAltTabOpen,
                 OxyDeskState.isGameHubEnabled,
                 OxyDeskState.isGamePanelOpen,
-            ) { desktop, forcedTaskbar, startOpen, gameHub, gamePanel ->
+            ) { values ->
+                val desktop = values[0]
+                val forced = values[1]
+                val autoHide = values[2]
+                val revealed = values[3]
+                val startOpen = values[4]
+                val centerOpen = values[5]
+                val altTabOpen = values[6]
+                val gameHub = values[7]
+                val gamePanel = values[8]
+
+                val desktopBarRequested = desktop || forced
+                val hideCollapsed = desktop && !forced && autoHide && !revealed && !startOpen && !centerOpen
                 OverlayVisibilitySnapshot(
-                    showTaskbar = desktop || forcedTaskbar,
-                    showStartMenu = (desktop || forcedTaskbar) && startOpen,
+                    showTaskbar = desktopBarRequested && !hideCollapsed,
+                    showAutoHideTrigger = desktopBarRequested && hideCollapsed,
+                    showStartMenu = desktopBarRequested && startOpen,
+                    showControlCenter = desktopBarRequested && centerOpen,
+                    showAltTab = altTabOpen,
                     showGameHandle = gameHub,
                     showGamePanel = gameHub && gamePanel,
                 )
             }.collect { snap ->
                 if (!Settings.canDrawOverlays(this@DesktopOverlayService)) return@collect
                 syncTaskbar(snap.showTaskbar)
+                syncAutoHideTrigger(snap.showAutoHideTrigger)
                 syncStartMenu(snap.showStartMenu)
+                syncControlCenter(snap.showControlCenter)
+                syncAltTab(snap.showAltTab)
                 syncGameHandle(snap.showGameHandle)
                 syncGamePanel(snap.showGamePanel)
                 checkStopIfIdle()
@@ -201,18 +301,14 @@ class DesktopOverlayService : Service() {
                 }
         }
 
-        // Atualiza blur nativo GPU dos overlays quando o tema visual muda
-        serviceScope.launch {
-            OxyDeskState.visualTheme.drop(1).collect { theme ->
-                refreshAllOverlayBlur(theme)
-            }
-        }
-
         // Refresh orientado a eventos quando o app em foco muda
         serviceScope.launch {
-            OxyDeskState.foregroundPackage.drop(1).collect {
+            OxyDeskState.foregroundPackage.drop(1).collect { pkg ->
                 if (taskbarHost != null) {
                     FreeformWindowManager.refreshRunningWindows(this@DesktopOverlayService)
+                }
+                if (OxyDeskState.isTaskbarAutoHideEnabled.value && pkg.isNotBlank()) {
+                    OxyDeskState.setTaskbarRevealedFromAutoHide(false)
                 }
             }
         }
@@ -220,7 +316,10 @@ class DesktopOverlayService : Service() {
 
     private data class OverlayVisibilitySnapshot(
         val showTaskbar: Boolean,
+        val showAutoHideTrigger: Boolean,
         val showStartMenu: Boolean,
+        val showControlCenter: Boolean,
+        val showAltTab: Boolean,
         val showGameHandle: Boolean,
         val showGamePanel: Boolean,
     )
@@ -230,9 +329,21 @@ class DesktopOverlayService : Service() {
         val anyActive = OxyDeskState.isDesktopModeActive.value ||
             OxyDeskState.isTaskbarForcedInGame.value ||
             OxyDeskState.isGameHubEnabled.value ||
-            OxyDeskState.isTelemetryHudVisible.value
+            OxyDeskState.isTelemetryHudVisible.value ||
+            OxyDeskState.isAltTabOpen.value
         if (!anyActive) {
             stopSelfCleanly()
+        }
+    }
+
+    private fun bumpAutoHideCountdown() {
+        autoHideTimerJob?.cancel()
+        if (!OxyDeskState.isTaskbarAutoHideEnabled.value) return
+        autoHideTimerJob = serviceScope.launch {
+            delay(4500L)
+            if (!OxyDeskState.isStartMenuOpen.value && !OxyDeskState.isControlCenterOpen.value) {
+                OxyDeskState.setTaskbarRevealedFromAutoHide(false)
+            }
         }
     }
 
@@ -244,6 +355,7 @@ class DesktopOverlayService : Service() {
                     onToggleStartMenu = { OxyDeskState.toggleStartMenu() },
                     onLaunchPinned = { app ->
                         OxyDeskState.setStartMenuOpen(false)
+                        OxyDeskState.setControlCenterOpen(false)
                         serviceScope.launch {
                             FreeformWindowManager.launchApp(this@DesktopOverlayService, app)
                         }
@@ -253,19 +365,39 @@ class DesktopOverlayService : Service() {
                             FreeformWindowManager.focusWindow(this@DesktopOverlayService, win)
                         }
                     },
+                    onMinimizeWindow = { win ->
+                        serviceScope.launch {
+                            FreeformWindowManager.minimizeWindow(this@DesktopOverlayService, win)
+                        }
+                    },
                     onSnapWindow = { win, preset ->
                         serviceScope.launch {
                             FreeformWindowManager.snapTask(this@DesktopOverlayService, win.taskId, preset)
                         }
                     },
+                    onTogglePin = { pkg -> OxyDeskState.togglePinPackage(pkg) },
                     onCloseWindow = { win ->
                         serviceScope.launch {
                             FreeformWindowManager.closeWindow(this@DesktopOverlayService, win)
                         }
                     },
+                    onApplyLayout = { layout ->
+                        serviceScope.launch {
+                            FreeformWindowManager.applyLayout(this@DesktopOverlayService, layout)
+                        }
+                    },
+                    onToggleControlCenter = { OxyDeskState.toggleControlCenter() },
                     onToggleGamePanel = {
                         OxyDeskState.setGameHubEnabled(true)
                         OxyDeskState.toggleGamePanel()
+                    },
+                    onOpenAltTab = {
+                        OxyDeskState.setStartMenuOpen(false)
+                        OxyDeskState.setControlCenterOpen(false)
+                        serviceScope.launch {
+                            FreeformWindowManager.refreshRunningWindows(this@DesktopOverlayService)
+                            OxyDeskState.openOrStepAltTab(OxyDeskState.openWindows.value.size)
+                        }
                     },
                     onOpenSettings = {
                         startActivity(
@@ -273,21 +405,85 @@ class DesktopOverlayService : Service() {
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         )
                     },
+                    onShowDesktop = {
+                        OxyDeskState.setStartMenuOpen(false)
+                        OxyDeskState.setControlCenterOpen(false)
+                        FreeformWindowManager.showDesktop(this@DesktopOverlayService)
+                    },
                     onBack = { OxyAccessibilityService.performBackAction() },
-                    onHome = {
-                        startActivity(
-                            Intent(this@DesktopOverlayService, DesktopLauncherActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    },
+                    onHome = { FreeformWindowManager.showDesktop(this@DesktopOverlayService) },
                     onRecents = { OxyAccessibilityService.performRecentsAction() },
-                    onExitDesktop = {
-                        OxyDeskState.setDesktopModeActive(false)
-                        OxyDeskState.setTaskbarForcedInGame(false)
-                    },
                 )
             }
-            // Estreito ao componente (WRAP_CONTENT) + NOT_FOCUSABLE + NOT_TOUCH_MODAL para zero interferência no mouse
+            val displayWidthPx = windowManager.currentWindowMetrics.bounds.width().coerceAtLeast(dm.widthPixels)
+            val dockWidthPx = (displayWidthPx * 0.92f).roundToInt().coerceAtMost((1160 * dm.density).roundToInt())
+            val params = WindowManager.LayoutParams(
+                dockWidthPx,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                y = (10 * dm.density).roundToInt()
+            }
+            if (safeAddView(host, params)) {
+                taskbarHost = host
+                startWindowsRefreshLoop()
+                if (OxyDeskState.isTaskbarAutoHideEnabled.value) bumpAutoHideCountdown()
+            }
+        } else if (!show && taskbarHost != null) {
+            windowsRefreshJob?.cancel()
+            windowsRefreshJob = null
+            autoHideTimerJob?.cancel()
+            safeRemoveView(taskbarHost)
+            taskbarHost = null
+        }
+    }
+
+    private fun syncAutoHideTrigger(show: Boolean) {
+        if (show && autoHideTriggerHost == null) {
+            val host = createOverlayComposeView(this) {
+                Box(
+                    modifier = Modifier
+                        .width(360.dp)
+                        .height(14.dp)
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    if (ev.type == PointerEventType.Enter || ev.type == PointerEventType.Move) {
+                                        OxyDeskState.setTaskbarRevealedFromAutoHide(true)
+                                        bumpAutoHideCountdown()
+                                    }
+                                }
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures { _, dragAmount ->
+                                if (dragAmount < -6f) {
+                                    OxyDeskState.setTaskbarRevealedFromAutoHide(true)
+                                    bumpAutoHideCountdown()
+                                }
+                            }
+                        }
+                        .clickable {
+                            OxyDeskState.setTaskbarRevealedFromAutoHide(true)
+                            bumpAutoHideCountdown()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(110.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.45f)),
+                    )
+                }
+            }
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -298,20 +494,14 @@ class DesktopOverlayService : Service() {
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                y = (10 * dm.density).roundToInt()
-                applyNativeBlur(this, 34, OxyDeskState.visualTheme.value)
+                y = 0
             }
             if (safeAddView(host, params)) {
-                taskbarHost = host
-                taskbarParams = params
-                startWindowsRefreshLoop()
+                autoHideTriggerHost = host
             }
-        } else if (!show && taskbarHost != null) {
-            windowsRefreshJob?.cancel()
-            windowsRefreshJob = null
-            safeRemoveView(taskbarHost)
-            taskbarHost = null
-            taskbarParams = null
+        } else if (!show && autoHideTriggerHost != null) {
+            safeRemoveView(autoHideTriggerHost)
+            autoHideTriggerHost = null
         }
     }
 
@@ -353,17 +543,118 @@ class DesktopOverlayService : Service() {
             ).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                 x = -(menuW / 4)
-                y = (74 * dm.density).roundToInt()
-                applyNativeBlur(this, 36, OxyDeskState.visualTheme.value)
+                y = (76 * dm.density).roundToInt()
             }
             if (safeAddView(host, params)) {
                 startMenuHost = host
-                startMenuParams = params
             }
         } else if (!show && startMenuHost != null) {
             safeRemoveView(startMenuHost)
             startMenuHost = null
-            startMenuParams = null
+        }
+    }
+
+    private fun syncControlCenter(show: Boolean) {
+        if (show && controlCenterHost == null) {
+            val dm = resources.displayMetrics
+            val host = createOverlayComposeView(this) {
+                ControlCenterUi(
+                    onSetRefreshRate = { hz ->
+                        OxyDeskState.setSelectedRefreshRateHz(hz)
+                        val disp = DisplayMonitor.getTargetDisplayOrDefault(OxyDeskState.targetDisplayId.value)
+                        serviceScope.launch {
+                            ShizukuManager.setRefreshRate(
+                                disp?.displayId ?: 0,
+                                disp?.width ?: 2120,
+                                disp?.height ?: 3000,
+                                hz,
+                            )
+                        }
+                    },
+                    onSetBrightness = { pct ->
+                        val dId = OxyDeskState.targetDisplayId.value
+                        serviceScope.launch {
+                            ShizukuManager.setBrightnessPercent(dId, pct)
+                        }
+                    },
+                    onSelectDisplay = { id -> OxyDeskState.setTargetDisplayId(id) },
+                    onToggleGameHub = { OxyDeskState.setGameHubEnabled(it) },
+                    onToggleHud = { OxyDeskState.setTelemetryHudVisible(it) },
+                    onToggleAutoHide = { OxyDeskState.setTaskbarAutoHideEnabled(it) },
+                    onOpenOpenCanvas = {
+                        OxyDeskState.setControlCenterOpen(false)
+                        FreeformWindowManager.openOpenCanvas(this@DesktopOverlayService)
+                    },
+                    onOpenWirelessCast = {
+                        OxyDeskState.setControlCenterOpen(false)
+                        FreeformWindowManager.openWirelessCast(this@DesktopOverlayService)
+                    },
+                    onOpenDashboard = {
+                        OxyDeskState.setControlCenterOpen(false)
+                        startActivity(
+                            Intent(this@DesktopOverlayService, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
+                    onSwitchLauncher = {
+                        OxyDeskState.setControlCenterOpen(false)
+                        startActivity(HomeLauncherHelper.homeSettingsIntent())
+                    },
+                    onClose = { OxyDeskState.setControlCenterOpen(false) },
+                )
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.END
+                x = (70 * dm.density).roundToInt()
+                y = (76 * dm.density).roundToInt()
+            }
+            if (safeAddView(host, params)) {
+                controlCenterHost = host
+            }
+        } else if (!show && controlCenterHost != null) {
+            safeRemoveView(controlCenterHost)
+            controlCenterHost = null
+        }
+    }
+
+    private fun syncAltTab(show: Boolean) {
+        if (show && altTabHost == null) {
+            val host = createOverlayComposeView(this) {
+                AltTabSwitcherUi(
+                    onSelectWindow = { win ->
+                        OxyDeskState.closeAltTab()
+                        serviceScope.launch {
+                            FreeformWindowManager.focusWindow(this@DesktopOverlayService, win)
+                        }
+                    },
+                    onDismiss = { OxyDeskState.closeAltTab() },
+                )
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.CENTER
+            }
+            if (safeAddView(host, params)) {
+                altTabHost = host
+            }
+        } else if (!show && altTabHost != null) {
+            safeRemoveView(altTabHost)
+            altTabHost = null
         }
     }
 
@@ -382,7 +673,6 @@ class DesktopOverlayService : Service() {
                 gravity = Gravity.END or Gravity.TOP
                 x = 0
                 y = (dm.heightPixels * 0.28f).roundToInt()
-                applyNativeBlur(this, 24, OxyDeskState.visualTheme.value)
             }
             val host = createOverlayComposeView(this) {
                 val panelOpen = OxyDeskState.isGamePanelOpen.value
@@ -428,14 +718,32 @@ class DesktopOverlayService : Service() {
                     },
                     onSetRefreshRate = { hz ->
                         OxyDeskState.setSelectedRefreshRateHz(hz)
+                        val disp = DisplayMonitor.getTargetDisplayOrDefault(OxyDeskState.targetDisplayId.value)
                         serviceScope.launch {
-                            ShizukuManager.setRefreshRate(hz)
+                            ShizukuManager.setRefreshRate(
+                                disp?.displayId ?: 0,
+                                disp?.width ?: 2120,
+                                disp?.height ?: 3000,
+                                hz,
+                            )
                         }
                     },
                     onSetGameMode = { pkg, mode ->
                         serviceScope.launch {
                             ShizukuManager.setGameMode(pkg, mode)
                         }
+                    },
+                    onSaveGameProfile = { profile ->
+                        OxyDeskState.saveGameProfile(profile)
+                        serviceScope.launch {
+                            GameProfileManager.applyNow(profile)
+                        }
+                    },
+                    onRemoveGameProfile = { pkg ->
+                        OxyDeskState.removeGameProfile(pkg)
+                    },
+                    onToggleFavoriteApp = { pkg ->
+                        OxyDeskState.toggleFavoriteGameApp(pkg)
                     },
                     onOpenOpenCanvas = {
                         OxyDeskState.setGamePanelOpen(false)
@@ -464,17 +772,14 @@ class DesktopOverlayService : Service() {
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
                 x = (36 * dm.density).roundToInt()
                 y = 0
-                applyNativeBlur(this, 36, OxyDeskState.visualTheme.value)
             }
             if (safeAddView(host, params)) {
                 gamePanelHost = host
-                gamePanelParams = params
             }
         } else if (!show && gamePanelHost != null) {
             TelemetryCollector.release("game_panel")
             safeRemoveView(gamePanelHost)
             gamePanelHost = null
-            gamePanelParams = null
         }
     }
 
@@ -494,7 +799,6 @@ class DesktopOverlayService : Service() {
                     gravity = Gravity.TOP or Gravity.START
                     x = (24 * dm.density).roundToInt()
                     y = (36 * dm.density).roundToInt()
-                    applyNativeBlur(this, 22, OxyDeskState.visualTheme.value)
                 }
                 val host = createOverlayComposeView(this) {
                     val isLocked = OxyDeskState.isTelemetryHudLocked.value
@@ -540,36 +844,6 @@ class DesktopOverlayService : Service() {
         return flags
     }
 
-    private fun applyNativeBlur(
-        params: WindowManager.LayoutParams,
-        @Suppress("UNUSED_PARAMETER") radiusPx: Int,
-        @Suppress("UNUSED_PARAMETER") theme: OxyVisualTheme,
-    ) {
-        // FLAG_BLUR_BEHIND borra a tela inteira atrás da janela no OxygenOS Android 17.
-        // Mantemos apenas o vidro Liquid Glass nítido (gradiente translúcido + borda especular).
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            params.flags = params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-            params.blurBehindRadius = 0
-        }
-    }
-
-    private fun refreshAllOverlayBlur(theme: OxyVisualTheme) {
-        val pairs = listOf(
-            taskbarHost to (taskbarParams to 34),
-            startMenuHost to (startMenuParams to 36),
-            gameHandleHost to (gameHandleParams to 24),
-            gamePanelHost to (gamePanelParams to 36),
-            hudHost to (hudParams to 22),
-        )
-        for ((host, pPair) in pairs) {
-            val view = host?.view ?: continue
-            val params = pPair.first ?: continue
-            val radius = pPair.second
-            applyNativeBlur(params, radius, theme)
-            runCatching { windowManager.updateViewLayout(view, params) }
-        }
-    }
-
     private fun safeAddView(host: OverlayHost, params: WindowManager.LayoutParams): Boolean =
         runCatching {
             windowManager.addView(host.view, params)
@@ -594,19 +868,22 @@ class DesktopOverlayService : Service() {
 
     private fun removeAllOverlays() {
         safeRemoveView(startMenuHost)
+        safeRemoveView(controlCenterHost)
+        safeRemoveView(altTabHost)
         safeRemoveView(taskbarHost)
+        safeRemoveView(autoHideTriggerHost)
         safeRemoveView(gamePanelHost)
         safeRemoveView(gameHandleHost)
         safeRemoveView(hudHost)
         startMenuHost = null
+        controlCenterHost = null
+        altTabHost = null
         taskbarHost = null
+        autoHideTriggerHost = null
         gamePanelHost = null
         gameHandleHost = null
         hudHost = null
-        taskbarParams = null
-        startMenuParams = null
         gameHandleParams = null
-        gamePanelParams = null
         hudParams = null
     }
 
@@ -646,8 +923,8 @@ class DesktopOverlayService : Service() {
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_oxydesk_tile)
-            .setContentTitle("OxyDesk ativo")
-            .setContentText("Barra de tarefas Liquid Glass e painel gamer prontos")
+            .setContentTitle("OxyDesk DeX ativo")
+            .setContentText("Floating Liquid Glass Dock, atalhos e Modo Gamer prontos")
             .setOngoing(true)
             .setContentIntent(openDashboardPi)
             .addAction(0, "Desativar tudo", stopAllPi)

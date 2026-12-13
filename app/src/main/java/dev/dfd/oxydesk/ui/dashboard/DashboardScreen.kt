@@ -22,9 +22,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Dock
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
@@ -43,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +58,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.dfd.oxydesk.core.display.DisplayMonitor
+import dev.dfd.oxydesk.core.gamemode.HudLayoutStyle
 import dev.dfd.oxydesk.core.shizuku.ShizukuStatus
 import dev.dfd.oxydesk.core.state.OxyDeskState
 import dev.dfd.oxydesk.core.state.PermissionsSnapshot
@@ -79,25 +86,29 @@ fun DashboardScreen(
     onOpenDesktopHome: () -> Unit,
     onSelectVisualTheme: (OxyVisualTheme) -> Unit,
     onToggleDesktopMode: (Boolean) -> Unit,
+    onToggleAutoHide: (Boolean) -> Unit,
     onToggleGameHub: (Boolean) -> Unit,
     onToggleHud: (Boolean) -> Unit,
+    onSelectHudLayout: (HudLayoutStyle) -> Unit,
+    onSelectDisplay: (Int) -> Unit,
+    onRemoveGameProfile: (String) -> Unit,
     onTestFreeformSettings: () -> Unit,
     onTestSideBySide: () -> Unit,
     onOpenStartMenu: () -> Unit,
 ) {
     val tokens = LocalOxyTokens.current
     val desktopActive by OxyDeskState.isDesktopModeActive.collectAsState()
+    val autoHideEnabled by OxyDeskState.isTaskbarAutoHideEnabled.collectAsState()
     val gameHubEnabled by OxyDeskState.isGameHubEnabled.collectAsState()
     val hudVisible by OxyDeskState.isTelemetryHudVisible.collectAsState()
+    val hudLayout by OxyDeskState.hudLayoutStyle.collectAsState()
     val visualTheme by OxyDeskState.visualTheme.collectAsState()
     val lastMsg by OxyDeskState.lastActionMessage.collectAsState()
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val rootBg = if (visualTheme == OxyVisualTheme.LIQUID_GLASS) {
-        Brush.radialGradient(
-            colors = listOf(Color(0xFF10203A), tokens.bgRoot),
-        )
+        Brush.radialGradient(colors = listOf(Color(0xFF10203A), tokens.bgRoot))
     } else {
         Brush.verticalGradient(listOf(tokens.bgRoot, tokens.bgRoot))
     }
@@ -111,7 +122,6 @@ fun DashboardScreen(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Cabeçalho
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -130,14 +140,9 @@ fun DashboardScreen(
                     Icon(Icons.Rounded.DesktopWindows, null, tint = Color.White, modifier = Modifier.size(26.dp))
                 }
                 Column {
+                    Text("OxyDesk", color = tokens.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "OxyDesk",
-                        color = tokens.textPrimary,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "Modo Desktop • Launcher Home • Hub Gamer (${visualTheme.labelPtBr})",
+                        text = "Modo Desktop DeX • Launcher Home • Hub Gamer (${visualTheme.labelPtBr})",
                         color = tokens.textSecondary,
                         fontSize = 13.sp,
                     )
@@ -170,19 +175,18 @@ fun DashboardScreen(
                     modifier = Modifier.weight(1.1f),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    HomeLauncherCard(
-                        isOxyDeskDefaultHome = isOxyDeskDefaultHome,
-                        currentHomeLabel = currentHomeLabel,
-                        onChooseDefaultHome = onChooseDefaultHome,
-                        onOpenDesktopHome = onOpenDesktopHome,
-                    )
+                    HomeLauncherCard(isOxyDeskDefaultHome, currentHomeLabel, onChooseDefaultHome, onOpenDesktopHome)
                     ControlsCard(
                         desktopActive = desktopActive,
+                        autoHideEnabled = autoHideEnabled,
                         gameHubEnabled = gameHubEnabled,
                         hudVisible = hudVisible,
+                        hudLayout = hudLayout,
                         onToggleDesktopMode = onToggleDesktopMode,
+                        onToggleAutoHide = onToggleAutoHide,
                         onToggleGameHub = onToggleGameHub,
                         onToggleHud = onToggleHud,
+                        onSelectHudLayout = onSelectHudLayout,
                         onTestFreeformSettings = onTestFreeformSettings,
                         onTestSideBySide = onTestSideBySide,
                         onOpenStartMenu = onOpenStartMenu,
@@ -194,10 +198,9 @@ fun DashboardScreen(
                     modifier = Modifier.weight(0.9f),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    ThemeSelectorCard(
-                        currentTheme = visualTheme,
-                        onSelectTheme = onSelectVisualTheme,
-                    )
+                    DisplayTargetCard(onSelectDisplay)
+                    ThemeSelectorCard(visualTheme, onSelectVisualTheme)
+                    GameProfilesCard(onRemoveGameProfile)
                     PermissionsCard(
                         permissions = permissions,
                         onRequestShizuku = onRequestShizuku,
@@ -207,28 +210,29 @@ fun DashboardScreen(
                         onOpenUsageSettings = onOpenUsageSettings,
                         onRequestNotifications = onRequestNotifications,
                     )
-                    DeviceAuditSummaryCard()
+                    ShortcutsSummaryCard()
                 }
             }
         } else {
-            HomeLauncherCard(
-                isOxyDeskDefaultHome = isOxyDeskDefaultHome,
-                currentHomeLabel = currentHomeLabel,
-                onChooseDefaultHome = onChooseDefaultHome,
-                onOpenDesktopHome = onOpenDesktopHome,
-            )
+            HomeLauncherCard(isOxyDeskDefaultHome, currentHomeLabel, onChooseDefaultHome, onOpenDesktopHome)
             ControlsCard(
                 desktopActive = desktopActive,
+                autoHideEnabled = autoHideEnabled,
                 gameHubEnabled = gameHubEnabled,
                 hudVisible = hudVisible,
+                hudLayout = hudLayout,
                 onToggleDesktopMode = onToggleDesktopMode,
+                onToggleAutoHide = onToggleAutoHide,
                 onToggleGameHub = onToggleGameHub,
                 onToggleHud = onToggleHud,
+                onSelectHudLayout = onSelectHudLayout,
                 onTestFreeformSettings = onTestFreeformSettings,
                 onTestSideBySide = onTestSideBySide,
                 onOpenStartMenu = onOpenStartMenu,
             )
-            ThemeSelectorCard(currentTheme = visualTheme, onSelectTheme = onSelectVisualTheme)
+            DisplayTargetCard(onSelectDisplay)
+            ThemeSelectorCard(visualTheme, onSelectVisualTheme)
+            GameProfilesCard(onRemoveGameProfile)
             PermissionsCard(
                 permissions = permissions,
                 onRequestShizuku = onRequestShizuku,
@@ -239,7 +243,7 @@ fun DashboardScreen(
                 onRequestNotifications = onRequestNotifications,
             )
             TelemetryPreviewCard()
-            DeviceAuditSummaryCard()
+            ShortcutsSummaryCard()
         }
     }
 }
@@ -285,6 +289,54 @@ private fun HomeLauncherCard(
 }
 
 @Composable
+private fun DisplayTargetCard(onSelectDisplay: (Int) -> Unit) {
+    val tokens = LocalOxyTokens.current
+    val displays by DisplayMonitor.displays.collectAsState()
+    val targetDisplayId by OxyDeskState.targetDisplayId.collectAsState()
+
+    DashboardCard(title = "Tela / Monitor Externo (USB-C / HDMI)", icon = Icons.Rounded.Monitor) {
+        if (displays.isEmpty()) {
+            Text("Detectando telas disponíveis...", color = tokens.textSecondary, fontSize = 12.sp)
+        } else {
+            val hasExternal = displays.any { it.isExternal }
+            Text(
+                text = if (hasExternal) {
+                    "Monitor externo detectado! Escolha em qual display o OxyDesk abrirá as janelas."
+                } else {
+                    "Nenhum monitor externo conectado no momento. Conecte via USB-C/HDMI para habilitar o alvo externo automaticamente."
+                },
+                color = tokens.textSecondary,
+                fontSize = 12.sp,
+            )
+            for (disp in displays) {
+                val active = disp.displayId == targetDisplayId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .mouseHoverGlass(RoundedCornerShape(14.dp))
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(14.dp),
+                            activeAccent = if (active) tokens.accentCyan else null,
+                        )
+                        .clickable { onSelectDisplay(disp.displayId) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(disp.summaryPtBr, color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = if (active) "Ativo" else "Selecionar",
+                        color = if (active) tokens.accentGreen else tokens.accentCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ThemeSelectorCard(
     currentTheme: OxyVisualTheme,
     onSelectTheme: (OxyVisualTheme) -> Unit,
@@ -321,15 +373,62 @@ private fun ThemeSelectorCard(
     }
 }
 
+@Composable
+private fun GameProfilesCard(onRemoveGameProfile: (String) -> Unit) {
+    val tokens = LocalOxyTokens.current
+    val profiles by OxyDeskState.gameProfiles.collectAsState()
+    val installedApps by OxyDeskState.installedApps.collectAsState()
+    val appsByPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
+
+    DashboardCard(title = "Perfis por Jogo (${profiles.size})", icon = Icons.Rounded.SportsEsports) {
+        if (profiles.isEmpty()) {
+            Text(
+                text = "Nenhum perfil salvo ainda. Abra o Painel Gamer sobre qualquer jogo para salvar Hz, Modo de Desempenho e HUD automático.",
+                color = tokens.textSecondary,
+                fontSize = 12.sp,
+            )
+        } else {
+            for (profile in profiles.values) {
+                val label = appsByPkg[profile.packageName]?.label ?: profile.packageName
+                val hzLabel = if (profile.refreshRateHz == 0) "Auto" else "${profile.refreshRateHz}Hz"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(RoundedCornerShape(14.dp), elevated = true)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(label, color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = "$hzLabel • ${profile.gameMode} • HUD: ${if (profile.autoShowHud) profile.hudLayout.labelPtBr else "Manual"}",
+                            color = tokens.accentCyan,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    IconButton(onClick = { onRemoveGameProfile(profile.packageName) }, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Rounded.DeleteOutline, "Remover perfil", tint = Color(0xFFFDA4AF), modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ControlsCard(
     desktopActive: Boolean,
+    autoHideEnabled: Boolean,
     gameHubEnabled: Boolean,
     hudVisible: Boolean,
+    hudLayout: HudLayoutStyle,
     onToggleDesktopMode: (Boolean) -> Unit,
+    onToggleAutoHide: (Boolean) -> Unit,
     onToggleGameHub: (Boolean) -> Unit,
     onToggleHud: (Boolean) -> Unit,
+    onSelectHudLayout: (HudLayoutStyle) -> Unit,
     onTestFreeformSettings: () -> Unit,
     onTestSideBySide: () -> Unit,
     onOpenStartMenu: () -> Unit,
@@ -338,15 +437,23 @@ private fun ControlsCard(
     DashboardCard(title = "Controles Principais", icon = Icons.Rounded.DesktopWindows) {
         ModeSwitchRow(
             title = "Modo Desktop",
-            subtitle = "Floating Liquid Glass Dock, Menu Iniciar e janelas livres",
+            subtitle = "Floating Liquid Glass Dock, Menu Iniciar e Central de Controle",
             checked = desktopActive,
             icon = Icons.Rounded.DesktopWindows,
             onCheckedChange = onToggleDesktopMode,
         )
         HorizontalDivider(color = tokens.specularMid)
         ModeSwitchRow(
+            title = "Ocultar Taskbar Automaticamente (Auto-Hide)",
+            subtitle = "Recolhe na borda inferior e revela ao encostar o mouse ou deslizar",
+            checked = autoHideEnabled,
+            icon = Icons.Rounded.Dock,
+            onCheckedChange = onToggleAutoHide,
+        )
+        HorizontalDivider(color = tokens.specularMid)
+        ModeSwitchRow(
             title = "Modo Gamer (Puxador Lateral)",
-            subtitle = "Aba discreta para abrir apps flutuantes, Hz e perfis de jogo",
+            subtitle = "Perfis por jogo, favoritos flutuantes e troca rápida de Hz",
             checked = gameHubEnabled,
             icon = Icons.Rounded.SportsEsports,
             onCheckedChange = onToggleGameHub,
@@ -359,6 +466,28 @@ private fun ControlsCard(
             icon = Icons.Rounded.Speed,
             onCheckedChange = onToggleHud,
         )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Estilo do HUD:", color = tokens.textSecondary, fontSize = 12.sp)
+            for (style in HudLayoutStyle.entries) {
+                val active = hudLayout == style
+                Box(
+                    modifier = Modifier
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(10.dp),
+                            activeAccent = if (active) tokens.accentCyan else null,
+                        )
+                        .clickable { onSelectHudLayout(style) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(style.labelPtBr, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(4.dp))
         Text(
@@ -529,14 +658,14 @@ private fun PermissionsCard(
 }
 
 @Composable
-private fun DeviceAuditSummaryCard() {
+private fun ShortcutsSummaryCard() {
     val tokens = LocalOxyTokens.current
-    DashboardCard(title = "Capacidades Auditadas — OnePlus Pad 2", icon = Icons.Rounded.CheckCircle) {
+    DashboardCard(title = "Atalhos de Teclado Físico (DeX)", icon = Icons.Rounded.Keyboard) {
         val items = listOf(
-            "Motor Binder direto (IActivityTaskManager) + PersistentShell UID 2000",
-            "Tela: 3000×2120 (paisagem) • 30–144 Hz • CrossWindowBlur nativo ativo",
-            "Janelas: Freeform (--windowingMode 5) e resizeTask/removeTask validados",
-            "Telemetria: cpufreq, /proc/stat, gpubusy, thermal_zone*, timestats FPS",
+            "Win / Meta (toque único) ou Alt+Espaço → Abrir/Fechar Menu Iniciar",
+            "Alt + Tab → Alternador visual Liquid Glass entre janelas",
+            "Meta + Setas (Esq / Dir / Cima / Baixo) → Tiling / Maximizar / Centralizar",
+            "Meta + D → Mostrar Área de Trabalho  •  Alt + F4 → Fechar janela ativa",
         )
         for (line in items) {
             Row(

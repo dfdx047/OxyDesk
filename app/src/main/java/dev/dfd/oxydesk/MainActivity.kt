@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import dev.dfd.oxydesk.core.display.DisplayMonitor
 import dev.dfd.oxydesk.core.shizuku.ShizukuManager
 import dev.dfd.oxydesk.core.state.HomeLauncherHelper
 import dev.dfd.oxydesk.core.state.OxyDeskState
@@ -46,6 +47,7 @@ class MainActivity : ComponentActivity() {
 
         OxyDeskState.init(this)
         ShizukuManager.init(this)
+        DisplayMonitor.start(this)
 
         lifecycleScope.launch {
             OxyDeskState.ensureAppsLoaded(this@MainActivity)
@@ -113,6 +115,9 @@ class MainActivity : ComponentActivity() {
                             DesktopOverlayService.sendAction(this, DesktopOverlayService.ACTION_SET_DESKTOP, enabled)
                         }
                     },
+                    onToggleAutoHide = { enabled ->
+                        OxyDeskState.setTaskbarAutoHideEnabled(enabled)
+                    },
                     onToggleGameHub = { enabled ->
                         if (ensureOverlayReady()) {
                             DesktopOverlayService.sendAction(this, DesktopOverlayService.ACTION_SET_GAME_HUB, enabled)
@@ -122,6 +127,15 @@ class MainActivity : ComponentActivity() {
                         if (ensureOverlayReady()) {
                             DesktopOverlayService.sendAction(this, DesktopOverlayService.ACTION_SET_HUD, enabled)
                         }
+                    },
+                    onSelectHudLayout = { style ->
+                        OxyDeskState.setHudLayoutStyle(style)
+                    },
+                    onSelectDisplay = { id ->
+                        OxyDeskState.setTargetDisplayId(id)
+                    },
+                    onRemoveGameProfile = { pkg ->
+                        OxyDeskState.removeGameProfile(pkg)
                     },
                     onTestFreeformSettings = {
                         lifecycleScope.launch {

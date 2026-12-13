@@ -17,6 +17,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.dfd.oxydesk.core.gamemode.HudLayoutStyle
+import dev.dfd.oxydesk.core.state.OxyDeskState
 import dev.dfd.oxydesk.core.telemetry.TelemetryCollector
 import dev.dfd.oxydesk.ui.theme.LocalOxyTokens
 import dev.dfd.oxydesk.ui.theme.liquidGlassSurface
@@ -28,6 +30,7 @@ fun TelemetryHudUi(
     onDrag: (Float, Float) -> Unit,
 ) {
     val tokens = LocalOxyTokens.current
+    val layoutStyle by OxyDeskState.hudLayoutStyle.collectAsState()
 
     val dragModifier = if (locked) {
         Modifier
@@ -44,31 +47,27 @@ fun TelemetryHudUi(
         modifier = dragModifier
             .liquidGlassSurface(RoundedCornerShape(16.dp), elevated = true)
             .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        TelemetryHudMetricsLeaf()
-        val connected by rememberShizukuFlag()
-        if (!connected) {
-            Text(
-                text = "Shizuku offline — FPS/CPU/GPU requerem UID 2000",
-                color = tokens.accentAmber,
-                fontSize = 9.sp,
-            )
-        }
+        TelemetryHudMetricsLeaf(layoutStyle)
+        TelemetryShizukuHintLeaf(tokens.accentAmber)
     }
 }
 
 @Composable
-private fun rememberShizukuFlag() =
-    androidx.compose.runtime.remember {
-        kotlinx.coroutines.flow.MutableStateFlow(false)
-    }.let {
-        val t by TelemetryCollector.telemetry.collectAsState()
-        androidx.compose.runtime.rememberUpdatedState(t.shizukuConnected)
+private fun TelemetryShizukuHintLeaf(warnColor: Color) {
+    val t by TelemetryCollector.telemetry.collectAsState()
+    if (!t.shizukuConnected) {
+        Text(
+            text = "Shizuku offline — FPS/CPU/GPU requerem UID 2000",
+            color = warnColor,
+            fontSize = 9.sp,
+        )
     }
+}
 
 @Composable
-private fun TelemetryHudMetricsLeaf() {
+private fun TelemetryHudMetricsLeaf(style: HudLayoutStyle) {
     val tokens = LocalOxyTokens.current
     val t by TelemetryCollector.telemetry.collectAsState()
 
@@ -94,16 +93,37 @@ private fun TelemetryHudMetricsLeaf() {
         "—"
     }
 
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        HudMetric("FPS", "$fpsText $hzText".trim(), tokens.accentGreen)
-        HudMetric("CPU", cpuText, tokens.accentCyan)
-        HudMetric("GPU", gpuText, tokens.accentRed)
-        HudMetric("RAM", ramText, tokens.textPrimary)
-        HudMetric("TEMP", tempText, tokens.accentAmber)
-        HudMetric("PWR", powerText, tokens.textSecondary)
+    if (style == HudLayoutStyle.BAR_COMPACT) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HudMetric("FPS", "$fpsText $hzText".trim(), tokens.accentGreen)
+            HudMetric("CPU", cpuText, tokens.accentCyan)
+            HudMetric("GPU", gpuText, tokens.accentRed)
+            HudMetric("RAM", ramText, tokens.textPrimary)
+            HudMetric("TEMP", tempText, tokens.accentAmber)
+            HudMetric("PWR", powerText, tokens.textSecondary)
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HudMetric("FPS", "$fpsText $hzText".trim(), tokens.accentGreen)
+                HudMetric("CPU", cpuText, tokens.accentCyan)
+                HudMetric("GPU", "$gpuText (${t.gpuModel})", tokens.accentRed)
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HudMetric("RAM", ramText, tokens.textPrimary)
+                HudMetric("CPU/GPU T", tempText, tokens.accentAmber)
+                HudMetric("BAT", if (t.batteryLevel >= 0) "${t.batteryLevel}% $powerText" else powerText, tokens.accentGreen)
+            }
+        }
     }
 }
 

@@ -10,6 +10,7 @@ import android.util.Log
 import dev.dfd.oxydesk.core.shizuku.ShizukuManager
 import dev.dfd.oxydesk.core.shizuku.ShizukuStatus
 import dev.dfd.oxydesk.core.state.OxyDeskState
+import dev.dfd.oxydesk.desktop.DesktopLauncherActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -23,19 +24,20 @@ object FreeformWindowManager {
         context: Context,
         app: InstalledApp,
         preset: WindowPreset = OxyDeskState.preferredPreset.value,
+        displayId: Int = OxyDeskState.targetDisplayId.value,
     ): Boolean = withContext(Dispatchers.IO) {
-        val bounds = WindowBoundsCalculator.calculateBounds(context, preset)
+        val bounds = WindowBoundsCalculator.calculateBounds(context, preset, displayId)
         val hasShizuku = ShizukuManager.status.value == ShizukuStatus.CONNECTED
         val success = if (hasShizuku) {
-            val ok = ShizukuManager.launchFreeform(app.componentName, bounds)
+            val ok = ShizukuManager.launchFreeform(app.componentName, displayId, bounds)
             if (ok) {
                 OxyDeskState.setStatusMessage("${app.label} aberto em ${preset.labelPtBr}")
                 true
             } else {
-                launchWithActivityOptions(context, app, bounds)
+                launchWithActivityOptions(context, app, bounds, displayId)
             }
         } else {
-            launchWithActivityOptions(context, app, bounds)
+            launchWithActivityOptions(context, app, bounds, displayId)
         }
         refreshRunningWindows(context)
         success
@@ -45,27 +47,30 @@ object FreeformWindowManager {
         context: Context,
         packageName: String,
         preset: WindowPreset = WindowPreset.FLUTUANTE_CENTRAL,
+        displayId: Int = OxyDeskState.targetDisplayId.value,
     ): Boolean = withContext(Dispatchers.IO) {
         val app = OxyDeskState.installedApps.value.firstOrNull { it.packageName == packageName }
         if (app != null) {
-            return@withContext launchApp(context, app, preset)
+            return@withContext launchApp(context, app, preset, displayId)
         }
-        val bounds = WindowBoundsCalculator.calculateBounds(context, preset)
+        val bounds = WindowBoundsCalculator.calculateBounds(context, preset, displayId)
         if (ShizukuManager.status.value == ShizukuStatus.CONNECTED) {
-            val ok = ShizukuManager.launchFreeform(packageName, bounds)
+            val ok = ShizukuManager.launchFreeform(packageName, displayId, bounds)
             refreshRunningWindows(context)
             return@withContext ok
         }
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return@withContext false
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         runCatching {
-            context.startActivity(launchIntent, buildFreeformOptions(bounds).toBundle())
+            context.startActivity(launchIntent, buildFreeformOptions(bounds, displayId).toBundle())
             true
         }.getOrDefault(false)
     }
 
     suspend fun snapTask(context: Context, taskId: Int, preset: WindowPreset): Boolean = withContext(Dispatchers.IO) {
-        val bounds = WindowBoundsCalculator.calculateBounds(context, preset)
+        val win = OxyDeskState.openWindows.value.firstOrNull { it.taskId == taskId }
+        val displayId = win?.displayId ?: OxyDeskState.targetDisplayId.value
+        val bounds = WindowBoundsCalculator.calculateBounds(context, preset, displayId)
         val ok = ShizukuManager.resizeTask(taskId, bounds)
         if (ok) {
             OxyDeskState.setStatusMessage("Janela ajustada: ${preset.labelPtBr}")
@@ -76,29 +81,41 @@ object FreeformWindowManager {
         ok
     }
 
-    suspend fun arrangeWindowsSideBySide(context: Context): Boolean = withContext(Dispatchers.IO) {
+    suspend fun snapFocusedWindow(context: Context, preset: WindowPreset): Boolean = withContext(Dispatchers.IO) {
         refreshRunningWindows(context)
+        val target = findFocusedWindow() ?: return@withContext false
+        snapTask(context, target.taskId, preset)
+    }
+
+    suspend fun closeFocusedWindow(context: Context): Boolean = withContext(Dispatchers.IO) {
+        refreshRunningWindows(context)
+        val target = findFocusedWindow() ?: return@withContext false
+        closeWindow(context, target)
+        true
+    }
+
+    suspend fun applyLayout(context: Context, layout: WindowLayoutPreset): Boolean = withContext(Dispatchers.IO) {
+        refreshRunningWindows(context)
+        val displayId = OxyDeskState.targetDisplayId.value
         val windows = OxyDeskState.openWindows.value
         if (windows.isEmpty()) {
             OxyDeskState.setStatusMessage("Nenhuma janela aberta para organizar")
             return@withContext false
         }
-        val leftBounds = WindowBoundsCalculator.calculateBounds(context, WindowPreset.METADE_ESQUERDA)
-        val rightBounds = WindowBoundsCalculator.calculateBounds(context, WindowPreset.METADE_DIREITA)
-        val w1 = windows.getOrNull(0)
-        val w2 = windows.getOrNull(1)
-        if (w1 != null) {
-            ShizukuManager.resizeTask(w1.taskId, leftBounds)
-            ShizukuManager.focusTask(w1.taskId, w1.componentName)
+        val targets = WindowBoundsCalculator.calculateLayoutBounds(context, layout, windows.size, displayId)
+        val maxItems = minOf(windows.size, targets.size)
+        for (i in 0 until maxItems) {
+            val w = windows[i]
+            ShizukuManager.resizeTask(w.taskId, targets[i])
+            ShizukuManager.focusTask(w.taskId, w.componentName)
         }
-        if (w2 != null) {
-            ShizukuManager.resizeTask(w2.taskId, rightBounds)
-            ShizukuManager.focusTask(w2.taskId, w2.componentName)
-        }
-        OxyDeskState.setStatusMessage("Janelas organizadas lado a lado")
+        OxyDeskState.setStatusMessage("Layout aplicado: ${layout.labelPtBr}")
         refreshRunningWindows(context)
         true
     }
+
+    suspend fun arrangeWindowsSideBySide(context: Context): Boolean =
+        applyLayout(context, WindowLayoutPreset.SPLIT_50_50)
 
     suspend fun focusWindow(context: Context, window: RunningWindow) = withContext(Dispatchers.IO) {
         if (ShizukuManager.status.value == ShizukuStatus.CONNECTED) {
@@ -108,6 +125,20 @@ object FreeformWindowManager {
             val intent = context.packageManager.getLaunchIntentForPackage(window.packageName) ?: return@withContext
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(intent) }
+        }
+    }
+
+    suspend fun minimizeWindow(context: Context, window: RunningWindow) = withContext(Dispatchers.IO) {
+        val ok = if (ShizukuManager.status.value == ShizukuStatus.CONNECTED) {
+            ShizukuManager.minimizeTask(window.taskId)
+        } else {
+            false
+        }
+        if (!ok) {
+            showDesktop(context)
+        } else {
+            OxyDeskState.setStatusMessage("${window.label} minimizado")
+            refreshRunningWindows(context)
         }
     }
 
@@ -121,6 +152,14 @@ object FreeformWindowManager {
         } else {
             OxyDeskState.setStatusMessage("Conecte o Shizuku para fechar janelas")
         }
+    }
+
+    fun showDesktop(context: Context) {
+        val intent = Intent(context, DesktopLauncherActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+        runCatching { context.startActivity(intent) }
+        OxyDeskState.setStatusMessage("Exibindo Área de Trabalho")
     }
 
     suspend fun refreshRunningWindows(context: Context) {
@@ -148,11 +187,13 @@ object FreeformWindowManager {
                 list.add(
                     RunningWindow(
                         taskId = obj.optInt("taskId"),
+                        displayId = obj.optInt("displayId", 0),
                         packageName = pkg,
                         componentName = obj.optString("componentName", pkg),
                         label = label,
                         windowingMode = obj.optString("windowingMode", "fullscreen"),
                         visible = obj.optBoolean("visible", false),
+                        isFocused = obj.optBoolean("focused", false),
                         bounds = Rect(
                             obj.optInt("left"),
                             obj.optInt("top"),
@@ -168,6 +209,15 @@ object FreeformWindowManager {
         }
 
         OxyDeskState.updateOpenWindows(list)
+    }
+
+    private fun findFocusedWindow(): RunningWindow? {
+        val windows = OxyDeskState.openWindows.value
+        val fg = OxyDeskState.foregroundPackage.value
+        return windows.firstOrNull { it.isFocused }
+            ?: windows.firstOrNull { it.packageName == fg }
+            ?: windows.firstOrNull { it.visible }
+            ?: windows.firstOrNull()
     }
 
     fun openOpenCanvas(context: Context): Boolean =
@@ -209,6 +259,7 @@ object FreeformWindowManager {
         context: Context,
         app: InstalledApp,
         bounds: Rect,
+        displayId: Int,
     ): Boolean {
         val intent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -216,7 +267,7 @@ object FreeformWindowManager {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         }
         return runCatching {
-            val options = buildFreeformOptions(bounds)
+            val options = buildFreeformOptions(bounds, displayId)
             context.startActivity(intent, options.toBundle())
             OxyDeskState.setStatusMessage("${app.label} iniciado (modo básico sem Shizuku)")
             true
@@ -227,9 +278,12 @@ object FreeformWindowManager {
         }
     }
 
-    private fun buildFreeformOptions(bounds: Rect): ActivityOptions {
+    private fun buildFreeformOptions(bounds: Rect, displayId: Int): ActivityOptions {
         val options = ActivityOptions.makeBasic()
         options.setLaunchBounds(bounds)
+        if (displayId > 0) {
+            options.setLaunchDisplayId(displayId)
+        }
         runCatching {
             val method = ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
             method.invoke(options, WINDOWING_MODE_FREEFORM)

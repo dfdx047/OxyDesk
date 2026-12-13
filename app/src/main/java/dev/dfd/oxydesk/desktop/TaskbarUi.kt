@@ -1,9 +1,11 @@
 package dev.dfd.oxydesk.desktop
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,11 +27,13 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.ViewQuilt
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -49,6 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +65,7 @@ import dev.dfd.oxydesk.core.state.OxyDeskState
 import dev.dfd.oxydesk.core.telemetry.BatteryBadgeState
 import dev.dfd.oxydesk.core.windowing.InstalledApp
 import dev.dfd.oxydesk.core.windowing.RunningWindow
+import dev.dfd.oxydesk.core.windowing.WindowLayoutPreset
 import dev.dfd.oxydesk.core.windowing.WindowPreset
 import dev.dfd.oxydesk.ui.theme.LocalOxyTokens
 import dev.dfd.oxydesk.ui.theme.liquidGlassSurface
@@ -72,29 +80,41 @@ fun TaskbarUi(
     onToggleStartMenu: () -> Unit,
     onLaunchPinned: (InstalledApp) -> Unit,
     onFocusWindow: (RunningWindow) -> Unit,
+    onMinimizeWindow: (RunningWindow) -> Unit,
     onSnapWindow: (RunningWindow, WindowPreset) -> Unit,
+    onTogglePin: (String) -> Unit,
     onCloseWindow: (RunningWindow) -> Unit,
+    onApplyLayout: (WindowLayoutPreset) -> Unit,
+    onToggleControlCenter: () -> Unit,
     onToggleGamePanel: () -> Unit,
+    onOpenAltTab: () -> Unit,
     onOpenSettings: () -> Unit,
+    onShowDesktop: () -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
     onRecents: () -> Unit,
-    onExitDesktop: () -> Unit,
 ) {
     val tokens = LocalOxyTokens.current
     val isStartOpen by OxyDeskState.isStartMenuOpen.collectAsState()
+    val isControlCenterOpen by OxyDeskState.isControlCenterOpen.collectAsState()
     val installedApps by OxyDeskState.installedApps.collectAsState()
     val pinnedPkgs by OxyDeskState.pinnedPackages.collectAsState()
     val openWindows by OxyDeskState.openWindows.collectAsState()
+    val fgPkg by OxyDeskState.foregroundPackage.collectAsState()
 
     val appsByPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
     val pinnedApps = remember(pinnedPkgs, appsByPkg) { pinnedPkgs.mapNotNull { appsByPkg[it] } }
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val dockWidthDp = (screenWidthDp * 0.84f).dp.coerceIn(560.dp, 1180.dp)
+    val windowsByPkg = remember(openWindows) { openWindows.associateBy { it.packageName } }
+    val dynamicWindows = remember(openWindows, pinnedPkgs) {
+        val pinnedSet = pinnedPkgs.toSet()
+        openWindows.filter { it.packageName !in pinnedSet }
+    }
+
+    var layoutMenuOpen by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
-            .width(dockWidthDp)
+            .fillMaxWidth()
             .height(60.dp)
             .liquidGlassSurface(RoundedCornerShape(24.dp), elevated = true)
             .padding(horizontal = 12.dp),
@@ -105,7 +125,7 @@ fun TaskbarUi(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Botão Iniciar cápsula
+            // Botão Iniciar
             Row(
                 modifier = Modifier
                     .height(38.dp)
@@ -119,18 +139,8 @@ fun TaskbarUi(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Apps,
-                    contentDescription = "Menu Iniciar",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "Iniciar",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Icon(Icons.Rounded.Apps, "Menu Iniciar", tint = Color.White, modifier = Modifier.size(18.dp))
+                Text("Iniciar", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
 
             // Navegação compacta
@@ -138,20 +148,20 @@ fun TaskbarUi(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar", tint = tokens.textSecondary, modifier = Modifier.size(17.dp))
+                IconButton(onClick = onBack, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar", tint = tokens.textSecondary, modifier = Modifier.size(16.dp))
                 }
-                IconButton(onClick = onHome, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Home, "Área de Trabalho", tint = tokens.textSecondary, modifier = Modifier.size(17.dp))
+                IconButton(onClick = onHome, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.Home, "Área de Trabalho", tint = tokens.textSecondary, modifier = Modifier.size(16.dp))
                 }
-                IconButton(onClick = onRecents, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.ViewCarousel, "Recentes", tint = tokens.textSecondary, modifier = Modifier.size(17.dp))
+                IconButton(onClick = onRecents, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.ViewCarousel, "Recentes", tint = tokens.textSecondary, modifier = Modifier.size(16.dp))
                 }
             }
 
             GlassDivider()
 
-            // Apps fixados + Janelas abertas (ocupa exatamente o espaço livre sem esmagar o tray)
+            // Apps fixados + Janelas dinâmicas
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -160,23 +170,42 @@ fun TaskbarUi(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 for (app in pinnedApps) {
-                    val isRunning = openWindows.any { it.packageName == app.packageName }
-                    TaskbarPinnedButton(
+                    val runningWin = windowsByPkg[app.packageName]
+                    val isFocused = runningWin != null && (runningWin.isFocused || runningWin.packageName == fgPkg)
+                    TaskbarPinnedSlot(
                         app = app,
-                        isRunning = isRunning,
-                        onClick = { onLaunchPinned(app) },
+                        runningWindow = runningWin,
+                        isFocused = isFocused,
+                        onPrimaryClick = {
+                            if (runningWin == null) {
+                                onLaunchPinned(app)
+                            } else if (isFocused) {
+                                onMinimizeWindow(runningWin)
+                            } else {
+                                onFocusWindow(runningWin)
+                            }
+                        },
+                        onSnap = { preset -> runningWin?.let { onSnapWindow(it, preset) } },
+                        onTogglePin = { onTogglePin(app.packageName) },
+                        onClose = { runningWin?.let(onCloseWindow) },
                     )
                 }
 
-                if (openWindows.isNotEmpty()) {
+                if (dynamicWindows.isNotEmpty()) {
                     GlassDivider()
                 }
 
-                for (window in openWindows) {
+                for (window in dynamicWindows) {
+                    val isFocused = window.isFocused || window.packageName == fgPkg
                     TaskbarWindowChip(
                         window = window,
-                        onFocus = { onFocusWindow(window) },
+                        isFocused = isFocused,
+                        isPinned = false,
+                        onPrimaryClick = {
+                            if (isFocused) onMinimizeWindow(window) else onFocusWindow(window)
+                        },
                         onSnap = { preset -> onSnapWindow(window, preset) },
+                        onTogglePin = { onTogglePin(window.packageName) },
                         onClose = { onCloseWindow(window) },
                     )
                 }
@@ -184,18 +213,53 @@ fun TaskbarUi(
 
             GlassDivider()
 
-            // System Tray + Gamer + Configs + Sair
+            // Organizador de Layouts (50/50, 60/40, Grade 2x2, Cascata) + Gamer + System Tray + Mostrar Desktop
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .mouseHoverGlass(RoundedCornerShape(12.dp))
+                            .liquidGlassSurface(RoundedCornerShape(12.dp))
+                            .clickable { layoutMenuOpen = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.ViewQuilt, "Organizar janelas", tint = tokens.accentCyan, modifier = Modifier.size(17.dp))
+                    }
+                    DropdownMenu(
+                        expanded = layoutMenuOpen,
+                        onDismissRequest = { layoutMenuOpen = false },
+                        containerColor = tokens.glassElevatedBottom,
+                    ) {
+                        for (layout in WindowLayoutPreset.entries) {
+                            DropdownMenuItem(
+                                text = { Text("Layout: ${layout.labelPtBr}", color = tokens.textPrimary) },
+                                onClick = {
+                                    layoutMenuOpen = false
+                                    onApplyLayout(layout)
+                                },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Alternar janelas (Alt+Tab)", color = tokens.accentCyan) },
+                            onClick = {
+                                layoutMenuOpen = false
+                                onOpenAltTab()
+                            },
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .height(34.dp)
                         .mouseHoverGlass(RoundedCornerShape(14.dp))
                         .liquidGlassSurface(RoundedCornerShape(14.dp))
                         .clickable(onClick = onToggleGamePanel)
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
@@ -203,11 +267,17 @@ fun TaskbarUi(
                     Text("Gamer", color = tokens.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
 
+                // System Tray clicável -> abre Central de Controle Liquid Glass
                 Row(
                     modifier = Modifier
                         .height(38.dp)
-                        .liquidGlassSurface(RoundedCornerShape(14.dp))
-                        .padding(horizontal = 8.dp),
+                        .mouseHoverGlass(RoundedCornerShape(14.dp))
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(14.dp),
+                            activeAccent = if (isControlCenterOpen) tokens.accentCyan else null,
+                        )
+                        .clickable(onClick = onToggleControlCenter)
+                        .padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -227,15 +297,17 @@ fun TaskbarUi(
                     Icon(Icons.Rounded.Settings, "Configurações do OxyDesk", tint = tokens.textSecondary, modifier = Modifier.size(16.dp))
                 }
 
+                // Botão "Mostrar Área de Trabalho" estilo DeX/Windows no canto direito
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .mouseHoverGlass(RoundedCornerShape(12.dp))
-                        .liquidGlassSurface(RoundedCornerShape(12.dp), activeAccent = tokens.accentRed)
-                        .clickable(onClick = onExitDesktop),
+                        .height(34.dp)
+                        .width(26.dp)
+                        .mouseHoverGlass(RoundedCornerShape(10.dp))
+                        .liquidGlassSurface(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onShowDesktop),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.PowerSettingsNew, "Ocultar Barra", tint = Color.White, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.DesktopWindows, "Mostrar Área de Trabalho", tint = tokens.accentCyan, modifier = Modifier.size(15.dp))
                 }
             }
         }
@@ -253,9 +325,6 @@ private fun GlassDivider() {
     )
 }
 
-/**
- * Composable folha isolado para o relógio: evita recompor a Taskbar inteira.
- */
 @Composable
 private fun TaskbarClockLeaf() {
     val tokens = LocalOxyTokens.current
@@ -276,9 +345,6 @@ private fun TaskbarClockLeaf() {
     }
 }
 
-/**
- * Composable folha isolado para bateria passiva (zero polling).
- */
 @Composable
 private fun TaskbarBatteryLeaf() {
     val tokens = LocalOxyTokens.current
@@ -304,58 +370,122 @@ private fun TaskbarBatteryLeaf() {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TaskbarPinnedButton(
+private fun TaskbarPinnedSlot(
     app: InstalledApp,
-    isRunning: Boolean,
-    onClick: () -> Unit,
+    runningWindow: RunningWindow?,
+    isFocused: Boolean,
+    onPrimaryClick: () -> Unit,
+    onSnap: (WindowPreset) -> Unit,
+    onTogglePin: () -> Unit,
+    onClose: () -> Unit,
 ) {
     val tokens = LocalOxyTokens.current
-    Column(
-        modifier = Modifier
-            .size(width = 40.dp, height = 40.dp)
-            .mouseHoverGlass(RoundedCornerShape(13.dp))
-            .liquidGlassSurface(
-                shape = RoundedCornerShape(13.dp),
-                activeAccent = if (isRunning) tokens.accentCyan else null,
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 3.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        AppBitmapIcon(bitmap = app.iconBitmap, label = app.label, sizeDp = 24)
-        Spacer(modifier = Modifier.height(2.dp))
-        Box(
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Box {
+        Column(
             modifier = Modifier
-                .size(width = if (isRunning) 12.dp else 4.dp, height = 2.5.dp)
-                .clip(CircleShape)
-                .background(if (isRunning) tokens.accentCyan else Color.Transparent),
+                .size(width = 42.dp, height = 42.dp)
+                .mouseHoverGlass(RoundedCornerShape(13.dp))
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(13.dp),
+                    elevated = isFocused,
+                    activeAccent = if (isFocused) tokens.accentCyan else null,
+                )
+                .combinedClickable(
+                    onClick = onPrimaryClick,
+                    onLongClick = { menuOpen = true },
+                )
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                menuOpen = true
+                            }
+                        }
+                    }
+                }
+                .padding(vertical = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            AppBitmapIcon(bitmap = app.iconBitmap, label = app.label, sizeDp = 24)
+            Spacer(modifier = Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .size(
+                        width = when {
+                            isFocused -> 16.dp
+                            runningWindow != null -> 9.dp
+                            else -> 4.dp
+                        },
+                        height = 2.5.dp,
+                    )
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            isFocused -> tokens.accentCyan
+                            runningWindow != null -> Color.White.copy(alpha = 0.7f)
+                            else -> Color.Transparent
+                        },
+                    ),
+            )
+        }
+
+        WindowContextMenu(
+            expanded = menuOpen,
+            isRunning = runningWindow != null,
+            isPinned = true,
+            onDismiss = { menuOpen = false },
+            onSnap = onSnap,
+            onTogglePin = onTogglePin,
+            onClose = onClose,
         )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TaskbarWindowChip(
     window: RunningWindow,
-    onFocus: () -> Unit,
+    isFocused: Boolean,
+    isPinned: Boolean,
+    onPrimaryClick: () -> Unit,
     onSnap: (WindowPreset) -> Unit,
+    onTogglePin: () -> Unit,
     onClose: () -> Unit,
 ) {
     val tokens = LocalOxyTokens.current
-    var menuExpanded by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
 
     Box {
         Row(
             modifier = Modifier
-                .height(38.dp)
-                .widthIn(min = 96.dp, max = 160.dp)
+                .height(40.dp)
+                .widthIn(min = 96.dp, max = 158.dp)
                 .mouseHoverGlass(RoundedCornerShape(14.dp))
                 .liquidGlassSurface(
                     shape = RoundedCornerShape(14.dp),
-                    activeAccent = if (window.visible) tokens.accentCyan else null,
+                    elevated = isFocused,
+                    activeAccent = if (isFocused) tokens.accentCyan else null,
                 )
-                .clickable { menuExpanded = true }
+                .combinedClickable(
+                    onClick = onPrimaryClick,
+                    onLongClick = { menuOpen = true },
+                )
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                menuOpen = true
+                            }
+                        }
+                    }
+                }
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -366,47 +496,88 @@ private fun TaskbarWindowChip(
                     text = window.label,
                     color = tokens.textPrimary,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = if (window.isFreeform) "Livre" else "Tela cheia",
-                    color = if (window.isFreeform) tokens.accentCyan else tokens.textSecondary,
+                    color = if (isFocused || window.isFreeform) tokens.accentCyan else tokens.textSecondary,
                     fontSize = 9.sp,
                     maxLines = 1,
                 )
             }
         }
 
-        DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-            containerColor = tokens.glassElevatedBottom,
-        ) {
-            DropdownMenuItem(
-                text = { Text("Trazer para frente", color = tokens.textPrimary) },
-                onClick = {
-                    menuExpanded = false
-                    onFocus()
-                },
+        WindowContextMenu(
+            expanded = menuOpen,
+            isRunning = true,
+            isPinned = isPinned,
+            onDismiss = { menuOpen = false },
+            onSnap = onSnap,
+            onTogglePin = onTogglePin,
+            onClose = onClose,
+        )
+    }
+}
+
+@Composable
+private fun WindowContextMenu(
+    expanded: Boolean,
+    isRunning: Boolean,
+    isPinned: Boolean,
+    onDismiss: () -> Unit,
+    onSnap: (WindowPreset) -> Unit,
+    onTogglePin: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val tokens = LocalOxyTokens.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = tokens.glassElevatedBottom,
+    ) {
+        if (isRunning) {
+            val snapOrder = listOf(
+                WindowPreset.METADE_ESQUERDA,
+                WindowPreset.METADE_DIREITA,
+                WindowPreset.CANTO_SUP_ESQ,
+                WindowPreset.CANTO_SUP_DIR,
+                WindowPreset.CANTO_INF_ESQ,
+                WindowPreset.CANTO_INF_DIR,
+                WindowPreset.FLUTUANTE_CENTRAL,
+                WindowPreset.MAXIMIZADO,
             )
-            HorizontalDivider(color = tokens.specularMid)
-            for (preset in WindowPreset.entries) {
+            for (preset in snapOrder) {
                 DropdownMenuItem(
-                    text = { Text("Ajustar: ${preset.labelPtBr}", color = tokens.textPrimary) },
+                    text = { Text(preset.labelPtBr, color = tokens.textPrimary) },
                     onClick = {
-                        menuExpanded = false
+                        onDismiss()
                         onSnap(preset)
                     },
                 )
             }
             HorizontalDivider(color = tokens.specularMid)
+        }
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = if (isPinned) "Desafixar da Taskbar" else "Fixar na Taskbar",
+                    color = tokens.textPrimary,
+                )
+            },
+            leadingIcon = { Icon(Icons.Rounded.PushPin, null, tint = tokens.accentCyan) },
+            onClick = {
+                onDismiss()
+                onTogglePin()
+            },
+        )
+        if (isRunning) {
             DropdownMenuItem(
-                text = { Text("Fechar janela", color = Color(0xFFFDA4AF)) },
+                text = { Text("Fechar Janela", color = Color(0xFFFDA4AF)) },
                 leadingIcon = { Icon(Icons.Rounded.Close, null, tint = Color(0xFFFDA4AF)) },
                 onClick = {
-                    menuExpanded = false
+                    onDismiss()
                     onClose()
                 },
             )
