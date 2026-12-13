@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.util.DisplayMetrics
 import android.util.Log
 import dev.dfd.oxydesk.core.shizuku.ShizukuManager
 import dev.dfd.oxydesk.core.shizuku.ShizukuStatus
@@ -19,6 +20,24 @@ object FreeformWindowManager {
 
     private const val TAG = "OxyDeskWindowing"
     private const val WINDOWING_MODE_FREEFORM = 5
+
+    fun getDesktopWorkArea(
+        displayMetrics: DisplayMetrics,
+        displayWidthPx: Int,
+        displayHeightPx: Int,
+        taskbarHeightPx: Int,
+        isFixedBar: Boolean,
+        isAutoHide: Boolean,
+        statusBarHeightPx: Int,
+    ): Rect = WindowBoundsCalculator.getDesktopWorkArea(
+        displayMetrics = displayMetrics,
+        displayWidthPx = displayWidthPx,
+        displayHeightPx = displayHeightPx,
+        taskbarHeightPx = taskbarHeightPx,
+        isFixedBar = isFixedBar,
+        isAutoHide = isAutoHide,
+        statusBarHeightPx = statusBarHeightPx,
+    )
 
     suspend fun launchApp(
         context: Context,
@@ -209,6 +228,14 @@ object FreeformWindowManager {
         }
 
         OxyDeskState.updateOpenWindows(list)
+        val fgPkg = OxyDeskState.foregroundPackage.value
+        val fullscreenActive = if (fgPkg.isBlank() || fgPkg == context.packageName) {
+            false
+        } else {
+            val match = list.firstOrNull { it.packageName == fgPkg && it.visible }
+            match != null && match.windowingMode == "fullscreen"
+        }
+        OxyDeskState.setFullscreenAppActive(fullscreenActive)
     }
 
     private fun findFocusedWindow(): RunningWindow? {

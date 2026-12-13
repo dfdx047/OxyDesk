@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.dfd.oxydesk.core.display.DisplayMonitor
@@ -63,6 +65,9 @@ import dev.dfd.oxydesk.core.gamemode.HudLayoutStyle
 import dev.dfd.oxydesk.core.shizuku.ShizukuStatus
 import dev.dfd.oxydesk.core.state.OxyDeskState
 import dev.dfd.oxydesk.core.state.PermissionsSnapshot
+import dev.dfd.oxydesk.core.state.TaskbarAlignment
+import dev.dfd.oxydesk.core.state.TaskbarDensity
+import dev.dfd.oxydesk.core.state.TaskbarStyle
 import dev.dfd.oxydesk.core.telemetry.TelemetryCollector
 import dev.dfd.oxydesk.ui.theme.LocalOxyTokens
 import dev.dfd.oxydesk.ui.theme.OxyVisualTheme
@@ -199,6 +204,7 @@ fun DashboardScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     DisplayTargetCard(onSelectDisplay)
+                    TaskbarCustomizeCard()
                     ThemeSelectorCard(visualTheme, onSelectVisualTheme)
                     GameProfilesCard(onRemoveGameProfile)
                     PermissionsCard(
@@ -231,6 +237,7 @@ fun DashboardScreen(
                 onOpenStartMenu = onOpenStartMenu,
             )
             DisplayTargetCard(onSelectDisplay)
+            TaskbarCustomizeCard()
             ThemeSelectorCard(visualTheme, onSelectVisualTheme)
             GameProfilesCard(onRemoveGameProfile)
             PermissionsCard(
@@ -366,10 +373,205 @@ private fun ThemeSelectorCard(
                         color = if (active) Color.White else tokens.textSecondary,
                         fontSize = 12.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TaskbarCustomizeCard() {
+    val tokens = LocalOxyTokens.current
+    val config by OxyDeskState.taskbarConfig.collectAsState()
+    val titleBarEnabled by OxyDeskState.isFloatingTitleBarEnabled.collectAsState()
+
+    DashboardCard(
+        title = "Personalizar Taskbar e Janelas",
+        icon = Icons.Rounded.Tune,
+        accent = tokens.accentCyan,
+    ) {
+        Text("Estilo Visual", color = tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (style in TaskbarStyle.entries) {
+                val active = config.style == style
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .mouseHoverGlass(RoundedCornerShape(12.dp))
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(12.dp),
+                            activeAccent = if (active) tokens.accentCyan else null,
+                        )
+                        .clickable { OxyDeskState.updateTaskbarConfig { it.copy(style = style) } }
+                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = style.labelPtBr,
+                        color = if (active) Color.White else tokens.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        Text("Alinhamento dos Ícones", color = tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (alignment in TaskbarAlignment.entries) {
+                val active = config.alignment == alignment
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .mouseHoverGlass(RoundedCornerShape(12.dp))
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(12.dp),
+                            activeAccent = if (active) tokens.accentCyan else null,
+                        )
+                        .clickable { OxyDeskState.updateTaskbarConfig { it.copy(alignment = alignment) } }
+                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = alignment.labelPtBr,
+                        color = if (active) Color.White else tokens.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        Text("Tamanho / Densidade", color = tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (density in TaskbarDensity.entries) {
+                val active = config.density == density
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .mouseHoverGlass(RoundedCornerShape(12.dp))
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(12.dp),
+                            activeAccent = if (active) tokens.accentCyan else null,
+                        )
+                        .clickable { OxyDeskState.updateTaskbarConfig { it.copy(density = density) } }
+                        .padding(horizontal = 6.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "${density.labelPtBr} (${density.heightDp}dp)",
+                        color = if (active) Color.White else tokens.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = tokens.specularMid)
+        Text("Itens Visíveis na Taskbar", color = tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+
+        CompactToggleRow(
+            label = "Botão de Layouts / Tiling",
+            checked = config.showLayoutButton,
+            onCheckedChange = { v -> OxyDeskState.updateTaskbarConfig { it.copy(showLayoutButton = v) } },
+        )
+        CompactToggleRow(
+            label = "Botão Mostrar Área de Trabalho",
+            checked = config.showDesktopButton,
+            onCheckedChange = { v -> OxyDeskState.updateTaskbarConfig { it.copy(showDesktopButton = v) } },
+        )
+        CompactToggleRow(
+            label = "Relógio no System Tray",
+            checked = config.showClock,
+            onCheckedChange = { v -> OxyDeskState.updateTaskbarConfig { it.copy(showClock = v) } },
+        )
+        CompactToggleRow(
+            label = "Data abaixo do Relógio",
+            checked = config.showDate,
+            onCheckedChange = { v -> OxyDeskState.updateTaskbarConfig { it.copy(showDate = v) } },
+        )
+        CompactToggleRow(
+            label = "Porcentagem de Bateria",
+            checked = config.showBattery,
+            onCheckedChange = { v -> OxyDeskState.updateTaskbarConfig { it.copy(showBattery = v) } },
+        )
+        CompactToggleRow(
+            label = "Indicador de Wi-Fi / Rede",
+            checked = config.showWifi,
+            onCheckedChange = { v -> OxyDeskState.updateTaskbarConfig { it.copy(showWifi = v) } },
+        )
+        CompactToggleRow(
+            label = "Mini-Telemetria (FPS / Temp) no Tray",
+            checked = config.showMiniTelemetry,
+            onCheckedChange = { v -> OxyDeskState.updateTaskbarConfig { it.copy(showMiniTelemetry = v) } },
+        )
+
+        HorizontalDivider(color = tokens.specularMid)
+        ModeSwitchRow(
+            title = "Barra de Título Liquid Glass Flutuante",
+            subtitle = "Motor Freeform AOSP (UID 2000; Flexible Window restrito ao sistema no Android 17). Barra leve de 28dp sobre a janela em foco.",
+            checked = titleBarEnabled,
+            icon = Icons.Rounded.DesktopWindows,
+            onCheckedChange = { OxyDeskState.setFloatingTitleBarEnabled(it) },
+        )
+    }
+}
+
+@Composable
+private fun CompactToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val tokens = LocalOxyTokens.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            color = tokens.textPrimary,
+            fontSize = 12.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF04131D),
+                checkedTrackColor = tokens.accentCyan,
+            ),
+        )
     }
 }
 

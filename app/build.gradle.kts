@@ -15,8 +15,8 @@ android {
         applicationId = "dev.dfd.oxydesk"
         minSdk = 31
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0-fase2-dex"
+        versionCode = 4
+        versionName = "0.4.0-fase2.1-redesign"
     }
 
     buildTypes {

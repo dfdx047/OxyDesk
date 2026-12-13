@@ -5,8 +5,11 @@ import android.graphics.Point
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.util.DisplayMetrics
 import android.view.Display
 import android.view.WindowManager
+import dev.dfd.oxydesk.core.state.OxyDeskState
+import dev.dfd.oxydesk.core.state.TaskbarStyle
 
 enum class WindowPreset(val labelPtBr: String, val shortLabel: String) {
     FLUTUANTE_CENTRAL("Centralizar", "Centro"),
@@ -48,47 +51,93 @@ object WindowBoundsCalculator {
         return screenRect.width().coerceAtLeast(800) to screenRect.height().coerceAtLeast(600)
     }
 
-    fun calculateBounds(context: Context, preset: WindowPreset, displayId: Int = 0): Rect {
-        val (width, height) = resolveDisplayBounds(context, displayId)
-        val density = context.resources.displayMetrics.density
-        val taskbarReservePx = (68f * density).toInt()
-        val topMarginPx = (36f * density).toInt()
-        val gapPx = (12f * density).toInt()
+    fun readStatusBarHeightPx(context: Context): Int {
+        val res = context.resources
+        val id = res.getIdentifier("status_bar_height", "dimen", "android")
+        val raw = if (id > 0) res.getDimensionPixelSize(id) else 0
+        val minFallback = (28f * res.displayMetrics.density).toInt()
+        return raw.coerceAtLeast(minFallback)
+    }
 
-        val usableTop = topMarginPx
-        val usableBottom = (height - taskbarReservePx).coerceAtLeast(usableTop + 400)
-        val usableHeight = usableBottom - usableTop
-        val midX = width / 2
+    fun getDesktopWorkArea(
+        displayMetrics: DisplayMetrics,
+        displayWidthPx: Int,
+        displayHeightPx: Int,
+        taskbarHeightPx: Int,
+        isFixedBar: Boolean,
+        isAutoHide: Boolean,
+        statusBarHeightPx: Int,
+    ): Rect {
+        val density = displayMetrics.density
+        val topReserve = (statusBarHeightPx + (4f * density).toInt()).coerceAtLeast((32f * density).toInt())
+        val bottomReserve = when {
+            isAutoHide -> (8f * density).toInt()
+            isFixedBar -> taskbarHeightPx + (2f * density).toInt()
+            else -> taskbarHeightPx + (14f * density).toInt()
+        }
+        val safeBottom = (displayHeightPx - bottomReserve).coerceAtLeast(topReserve + 400)
+        return Rect(0, topReserve, displayWidthPx.coerceAtLeast(800), safeBottom)
+    }
+
+    private fun resolveWorkArea(context: Context, displayId: Int): Pair<Rect, Int> {
+        val (width, height) = resolveDisplayBounds(context, displayId)
+        val dm = context.resources.displayMetrics
+        val density = dm.density
+        val config = OxyDeskState.taskbarConfig.value
+        val taskbarPx = (config.density.heightDp * density).toInt()
+        val isAutoHide = OxyDeskState.isTaskbarAutoHideEnabled.value || OxyDeskState.isFullscreenAppActive.value
+        val isFixedBar = config.style == TaskbarStyle.FIXED_BAR
+        val statusBarPx = if (displayId == Display.DEFAULT_DISPLAY) readStatusBarHeightPx(context) else (12f * density).toInt()
+        val workArea = getDesktopWorkArea(
+            displayMetrics = dm,
+            displayWidthPx = width,
+            displayHeightPx = height,
+            taskbarHeightPx = taskbarPx,
+            isFixedBar = isFixedBar,
+            isAutoHide = isAutoHide,
+            statusBarHeightPx = statusBarPx,
+        )
+        val gapPx = (10f * density).toInt()
+        return workArea to gapPx
+    }
+
+    fun calculateBounds(context: Context, preset: WindowPreset, displayId: Int = 0): Rect {
+        val (work, gapPx) = resolveWorkArea(context, displayId)
+        val width = work.width()
+        val usableTop = work.top
+        val usableBottom = work.bottom
+        val usableHeight = work.height()
+        val midX = work.left + width / 2
         val midY = usableTop + usableHeight / 2
 
         return when (preset) {
             WindowPreset.FLUTUANTE_CENTRAL -> {
                 val winW = (width * 0.56f).toInt().coerceIn(700, width - gapPx * 4)
-                val winH = (usableHeight * 0.80f).toInt().coerceIn(520, usableHeight - gapPx * 2)
-                val left = (width - winW) / 2
+                val winH = (usableHeight * 0.80f).toInt().coerceIn(500, usableHeight - gapPx * 2)
+                val left = work.left + (width - winW) / 2
                 val top = usableTop + (usableHeight - winH) / 2
                 Rect(left, top, left + winW, top + winH)
             }
             WindowPreset.METADE_ESQUERDA -> {
-                Rect(gapPx, usableTop + gapPx, midX - (gapPx / 2), usableBottom - gapPx)
+                Rect(work.left + gapPx, usableTop + gapPx, midX - (gapPx / 2), usableBottom - gapPx)
             }
             WindowPreset.METADE_DIREITA -> {
-                Rect(midX + (gapPx / 2), usableTop + gapPx, width - gapPx, usableBottom - gapPx)
+                Rect(midX + (gapPx / 2), usableTop + gapPx, work.right - gapPx, usableBottom - gapPx)
             }
             WindowPreset.MAXIMIZADO -> {
-                Rect(gapPx, usableTop + gapPx, width - gapPx, usableBottom - gapPx)
+                Rect(work.left + gapPx, usableTop + gapPx, work.right - gapPx, usableBottom - gapPx)
             }
             WindowPreset.CANTO_SUP_ESQ -> {
-                Rect(gapPx, usableTop + gapPx, midX - (gapPx / 2), midY - (gapPx / 2))
+                Rect(work.left + gapPx, usableTop + gapPx, midX - (gapPx / 2), midY - (gapPx / 2))
             }
             WindowPreset.CANTO_SUP_DIR -> {
-                Rect(midX + (gapPx / 2), usableTop + gapPx, width - gapPx, midY - (gapPx / 2))
+                Rect(midX + (gapPx / 2), usableTop + gapPx, work.right - gapPx, midY - (gapPx / 2))
             }
             WindowPreset.CANTO_INF_ESQ -> {
-                Rect(gapPx, midY + (gapPx / 2), midX - (gapPx / 2), usableBottom - gapPx)
+                Rect(work.left + gapPx, midY + (gapPx / 2), midX - (gapPx / 2), usableBottom - gapPx)
             }
             WindowPreset.CANTO_INF_DIR -> {
-                Rect(midX + (gapPx / 2), midY + (gapPx / 2), width - gapPx, usableBottom - gapPx)
+                Rect(midX + (gapPx / 2), midY + (gapPx / 2), work.right - gapPx, usableBottom - gapPx)
             }
         }
     }
@@ -99,14 +148,12 @@ object WindowBoundsCalculator {
         count: Int,
         displayId: Int = 0,
     ): List<Rect> {
-        val (width, height) = resolveDisplayBounds(context, displayId)
+        val (work, gapPx) = resolveWorkArea(context, displayId)
+        val width = work.width()
+        val usableTop = work.top
+        val usableBottom = work.bottom
+        val usableHeight = work.height()
         val density = context.resources.displayMetrics.density
-        val taskbarReservePx = (68f * density).toInt()
-        val topMarginPx = (36f * density).toInt()
-        val gapPx = (12f * density).toInt()
-        val usableTop = topMarginPx
-        val usableBottom = (height - taskbarReservePx).coerceAtLeast(usableTop + 400)
-        val usableHeight = usableBottom - usableTop
 
         return when (layout) {
             WindowLayoutPreset.SPLIT_50_50 -> listOf(
@@ -114,10 +161,10 @@ object WindowBoundsCalculator {
                 calculateBounds(context, WindowPreset.METADE_DIREITA, displayId),
             )
             WindowLayoutPreset.SPLIT_60_40 -> {
-                val splitX = (width * 0.60f).toInt()
+                val splitX = work.left + (width * 0.60f).toInt()
                 listOf(
-                    Rect(gapPx, usableTop + gapPx, splitX - (gapPx / 2), usableBottom - gapPx),
-                    Rect(splitX + (gapPx / 2), usableTop + gapPx, width - gapPx, usableBottom - gapPx),
+                    Rect(work.left + gapPx, usableTop + gapPx, splitX - (gapPx / 2), usableBottom - gapPx),
+                    Rect(splitX + (gapPx / 2), usableTop + gapPx, work.right - gapPx, usableBottom - gapPx),
                 )
             }
             WindowLayoutPreset.GRID_2X2 -> listOf(
@@ -128,12 +175,12 @@ object WindowBoundsCalculator {
             )
             WindowLayoutPreset.CASCADE -> {
                 val n = count.coerceIn(1, 4)
-                val stepX = (42f * density).toInt()
-                val stepY = (32f * density).toInt()
+                val stepX = (40f * density).toInt()
+                val stepY = (30f * density).toInt()
                 val winW = (width * 0.52f).toInt().coerceIn(640, width - gapPx * 4)
-                val winH = (usableHeight * 0.74f).toInt().coerceIn(480, usableHeight - gapPx * 2)
+                val winH = (usableHeight * 0.74f).toInt().coerceIn(460, usableHeight - gapPx * 2)
                 (0 until n).map { idx ->
-                    val left = (gapPx * 3 + idx * stepX).coerceAtMost(width - winW - gapPx)
+                    val left = (work.left + gapPx * 2 + idx * stepX).coerceAtMost(work.right - winW - gapPx)
                     val top = (usableTop + gapPx * 2 + idx * stepY).coerceAtMost(usableBottom - winH - gapPx)
                     Rect(left, top, left + winW, top + winH)
                 }

@@ -28,6 +28,8 @@ object OxyDeskState {
     private const val KEY_HUD_LOCKED = "hud_locked"
     private const val KEY_HUD_LAYOUT = "hud_layout_style"
     private const val KEY_TASKBAR_AUTOHIDE = "taskbar_auto_hide"
+    private const val KEY_TASKBAR_CONFIG = "taskbar_config_json"
+    private const val KEY_FLOATING_TITLE_BAR = "floating_title_bar_enabled"
     private const val KEY_GAME_PROFILES = "game_profiles_json"
 
     private var prefs: SharedPreferences? = null
@@ -40,6 +42,15 @@ object OxyDeskState {
 
     private val _isTaskbarRevealedFromAutoHide = MutableStateFlow(false)
     val isTaskbarRevealedFromAutoHide: StateFlow<Boolean> = _isTaskbarRevealedFromAutoHide.asStateFlow()
+
+    private val _isFullscreenAppActive = MutableStateFlow(false)
+    val isFullscreenAppActive: StateFlow<Boolean> = _isFullscreenAppActive.asStateFlow()
+
+    private val _taskbarConfig = MutableStateFlow(TaskbarConfig())
+    val taskbarConfig: StateFlow<TaskbarConfig> = _taskbarConfig.asStateFlow()
+
+    private val _isFloatingTitleBarEnabled = MutableStateFlow(true)
+    val isFloatingTitleBarEnabled: StateFlow<Boolean> = _isFloatingTitleBarEnabled.asStateFlow()
 
     private val _isStartMenuOpen = MutableStateFlow(false)
     val isStartMenuOpen: StateFlow<Boolean> = _isStartMenuOpen.asStateFlow()
@@ -138,6 +149,8 @@ object OxyDeskState {
         _isTelemetryHudVisible.value = p.getBoolean(KEY_HUD, false)
         _isTelemetryHudLocked.value = p.getBoolean(KEY_HUD_LOCKED, false)
         _isTaskbarAutoHideEnabled.value = p.getBoolean(KEY_TASKBAR_AUTOHIDE, false)
+        _taskbarConfig.value = decodeTaskbarConfig(p.getString(KEY_TASKBAR_CONFIG, null))
+        _isFloatingTitleBarEnabled.value = p.getBoolean(KEY_FLOATING_TITLE_BAR, true)
         _gameProfiles.value = decodeGameProfiles(p.getString(KEY_GAME_PROFILES, null))
     }
 
@@ -192,6 +205,21 @@ object OxyDeskState {
 
     fun setTaskbarRevealedFromAutoHide(revealed: Boolean) {
         _isTaskbarRevealedFromAutoHide.value = revealed
+    }
+
+    fun setFullscreenAppActive(active: Boolean) {
+        _isFullscreenAppActive.value = active
+    }
+
+    fun updateTaskbarConfig(transform: (TaskbarConfig) -> TaskbarConfig) {
+        val next = transform(_taskbarConfig.value)
+        _taskbarConfig.value = next
+        prefs?.edit()?.putString(KEY_TASKBAR_CONFIG, encodeTaskbarConfig(next))?.apply()
+    }
+
+    fun setFloatingTitleBarEnabled(enabled: Boolean) {
+        _isFloatingTitleBarEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_FLOATING_TITLE_BAR, enabled)?.apply()
     }
 
     fun setStartMenuOpen(open: Boolean) {
@@ -371,6 +399,41 @@ object OxyDeskState {
             )
         }
         return arr.toString()
+    }
+
+    private fun encodeTaskbarConfig(cfg: TaskbarConfig): String = JSONObject().apply {
+        put("style", cfg.style.name)
+        put("alignment", cfg.alignment.name)
+        put("density", cfg.density.name)
+        put("showLayoutButton", cfg.showLayoutButton)
+        put("showDesktopButton", cfg.showDesktopButton)
+        put("showClock", cfg.showClock)
+        put("showDate", cfg.showDate)
+        put("showBattery", cfg.showBattery)
+        put("showWifi", cfg.showWifi)
+        put("showMiniTelemetry", cfg.showMiniTelemetry)
+    }.toString()
+
+    private fun decodeTaskbarConfig(raw: String?): TaskbarConfig {
+        if (raw.isNullOrBlank()) return TaskbarConfig()
+        return runCatching {
+            val obj = JSONObject(raw)
+            TaskbarConfig(
+                style = runCatching { TaskbarStyle.valueOf(obj.optString("style", TaskbarStyle.FIXED_BAR.name)) }
+                    .getOrDefault(TaskbarStyle.FIXED_BAR),
+                alignment = runCatching { TaskbarAlignment.valueOf(obj.optString("alignment", TaskbarAlignment.CENTER.name)) }
+                    .getOrDefault(TaskbarAlignment.CENTER),
+                density = runCatching { TaskbarDensity.valueOf(obj.optString("density", TaskbarDensity.STANDARD.name)) }
+                    .getOrDefault(TaskbarDensity.STANDARD),
+                showLayoutButton = obj.optBoolean("showLayoutButton", true),
+                showDesktopButton = obj.optBoolean("showDesktopButton", true),
+                showClock = obj.optBoolean("showClock", true),
+                showDate = obj.optBoolean("showDate", true),
+                showBattery = obj.optBoolean("showBattery", true),
+                showWifi = obj.optBoolean("showWifi", true),
+                showMiniTelemetry = obj.optBoolean("showMiniTelemetry", false),
+            )
+        }.getOrDefault(TaskbarConfig())
     }
 
     private fun decodeGameProfiles(raw: String?): Map<String, GameProfile> {

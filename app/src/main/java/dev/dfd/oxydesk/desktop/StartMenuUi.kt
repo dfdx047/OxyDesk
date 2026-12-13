@@ -1,6 +1,7 @@
 package dev.dfd.oxydesk.desktop
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,13 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -85,38 +85,52 @@ fun StartMenuUi(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .liquidGlassSurface(RoundedCornerShape(26.dp), elevated = true)
-            .padding(18.dp),
+            .liquidGlassSurface(RoundedCornerShape(24.dp), elevated = true)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "OxyDesk Iniciar",
                     color = tokens.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "Abrir em ${preferredPreset.labelPtBr}",
                     color = tokens.accentCyan,
                     fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, "Fechar menu", tint = tokens.textSecondary)
+            IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Rounded.Close, "Fechar menu", tint = tokens.textSecondary, modifier = Modifier.size(18.dp))
             }
         }
-
-        Spacer(modifier = Modifier.height(10.dp))
 
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Buscar aplicativo ou jogo...", color = tokens.textSecondary, fontSize = 13.sp) },
+            placeholder = {
+                Text(
+                    text = "Buscar aplicativo ou jogo...",
+                    color = tokens.textSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
             leadingIcon = { Icon(Icons.Rounded.Search, null, tint = tokens.accentCyan) },
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
@@ -127,61 +141,91 @@ fun StartMenuUi(
                 focusedContainerColor = Color(0x280B1220),
                 unfocusedContainerColor = Color(0x220B1220),
             ),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
-
+        // Linha 1: Filtros sem quebra de linha
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (tab in AppFilterTab.entries) {
-                    FilterChip(
-                        selected = activeTab == tab,
-                        onClick = { activeTab = tab },
-                        label = { Text(tab.label, fontSize = 11.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = tokens.accentCyan,
-                            selectedLabelColor = Color(0xFF04131D),
-                            labelColor = tokens.textSecondary,
-                        ),
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (preset in WindowPreset.entries) {
-                    val selected = preferredPreset == preset
-                    Box(
-                        modifier = Modifier
-                            .liquidGlassSurface(
-                                shape = RoundedCornerShape(10.dp),
-                                activeAccent = if (selected) tokens.accentRed else null,
-                            )
-                            .clickable { OxyDeskState.setPreferredPreset(preset) }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                    ) {
-                        Text(
-                            text = preset.shortLabel,
-                            color = if (selected) Color.White else tokens.textSecondary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
+            for (tab in AppFilterTab.entries) {
+                val selected = activeTab == tab
+                Box(
+                    modifier = Modifier
+                        .mouseHoverGlass(RoundedCornerShape(12.dp))
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(12.dp),
+                            activeAccent = if (selected) tokens.accentCyan else null,
                         )
-                    }
+                        .clickable { activeTab = tab }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = tab.label,
+                        color = if (selected) Color.White else tokens.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        // Linha 2: Presets de abertura de janela sem quebra de linha
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "Janela:",
+                color = tokens.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            for (preset in WindowPreset.entries) {
+                val selected = preferredPreset == preset
+                Box(
+                    modifier = Modifier
+                        .mouseHoverGlass(RoundedCornerShape(10.dp))
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(10.dp),
+                            activeAccent = if (selected) tokens.accentRed else null,
+                        )
+                        .clickable { OxyDeskState.setPreferredPreset(preset) }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = preset.shortLabel,
+                        color = if (selected) Color.White else tokens.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 108.dp),
+            columns = GridCells.Adaptive(minSize = 96.dp),
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(4.dp),
+            contentPadding = PaddingValues(2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -205,6 +249,8 @@ fun StartMenuUi(
                             color = tokens.accentAmber,
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                         Icon(
                             imageVector = Icons.Rounded.PushPin,
@@ -216,7 +262,7 @@ fun StartMenuUi(
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
-                    AppBitmapIcon(bitmap = app.iconBitmap, label = app.label, sizeDp = 40)
+                    AppBitmapIcon(bitmap = app.iconBitmap, label = app.label, sizeDp = 38)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = app.label,
