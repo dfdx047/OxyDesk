@@ -1,0 +1,29 @@
+OxyDesk
+Copyright (c) 2026 DFD (dfdx047)
+Repository: https://github.com/dfdx047/OxyDesk
+
+Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later;
+see LICENSE).
+
+================================================================================
+Additional Terms under GPLv3 Section 7(b) (DFD (dfdx047) contributions only)
+================================================================================
+
+Pursuant to Section 7(b) of the GNU General Public License version 3, the
+following additional requirement applies ONLY to the code and contributions
+authored by DFD (dfdx047) in this repository:
+
+  Redistributions and modified versions must preserve reasonable legal notices
+  and author attributions for DFD (dfdx047) — including copyright/SPDX headers
+  in the source files authored by DFD (dfdx047) and the author/project
+  attribution displayed in any "About" ("Sobre") screen.
+
+This Section 7(b) requirement applies strictly to DFD (dfdx047)'s own original
+contributions and does NOT add restrictions to, nor alter the licenses of, any
+third-party dependencies.
+
+================================================================================
+Third-Party Dependencies
+================================================================================
+
+- AndroidX / Jetpack Compose / Material 3 / Kotlin — Apache-2.0
